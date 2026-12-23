@@ -1012,15 +1012,15 @@ var MensaCore = (function () {
       // un pasto annullato e poi riprenotato senza approvazione resta "annullato" nel report
       var ord = S.rows("ordini").filter(function (o) { return o.data.slice(0, 7) === mese; }).map(function (o) {
         return o.stato !== "ok" && o.stato !== "annullato" && o.annullatoIl ? Object.assign(o, { stato: "annullato" }) : o; });
-      // "preso" = ordinato, non annullato, non segnato "non consumato" e con il giorno già arrivato
-      function preso(o) { return o.stato === "ok" && !o.nonConsumato && o.data <= oggi; }
+      // "da addebitare" = ordinato, non annullato e con il giorno già arrivato; i non consumati si addebitano lo stesso (Andrea 23/12)
+      function addebito(o) { return o.stato === "ok" && o.data <= oggi; }
       var reg = S.rows("registro").filter(function (r) { return r.data.slice(0, 7) === mese; });
       var per = {};
       var tipi = {}; S.rows("utenti").forEach(function (x) { tipi[x.id] = x.tipo === "interinale" ? "Interinale" : "Dipendente"; });
-      function riga(uid, nome) { return per[uid] || (per[uid] = { uid: uid, username: nome, tipo: tipi[uid] || (String(uid).indexOf("OSP") === 0 ? "Ospite" : "Dipendente"), pasti: 0, presi: 0, prenotati: 0, nonConsumati: 0, annullati: 0, variazioni: 0, perConto: 0, ospite: false }); }
+      function riga(uid, nome) { return per[uid] || (per[uid] = { uid: uid, username: nome, tipo: tipi[uid] || (String(uid).indexOf("OSP") === 0 ? "Ospite" : "Dipendente"), pasti: 0, addebiti: 0, prenotati: 0, nonConsumati: 0, annullati: 0, variazioni: 0, perConto: 0, ospite: false }); }
       ord.forEach(function (o) {
         if (["ok", "annullato"].indexOf(o.stato) < 0) return;   // bozze e pasti di sblocco non approvati non contano
-        var r = riga(o.uid, o.username); if (o.stato === "ok") { r.pasti++; if (o.nonConsumato) r.nonConsumati++; else if (preso(o)) r.presi++; else r.prenotati++; } if (o.ospite) r.ospite = true; if (o.inseritoDa) r.perConto++; });
+        var r = riga(o.uid, o.username); if (o.stato === "ok") { r.pasti++; if (o.nonConsumato) r.nonConsumati++; if (addebito(o)) r.addebiti++; else r.prenotati++; } if (o.ospite) r.ospite = true; if (o.inseritoDa) r.perConto++; });
       reg.forEach(function (x) {   // contano solo le modifiche fatte DOPO l'invio dell'ordine al fornitore
         if (!x.dopoChiusura) return;
         var r = riga(x.uid, x.username);
@@ -1029,9 +1029,9 @@ var MensaCore = (function () {
       var ORD_T = { Dipendente: 0, Interinale: 1, Ospite: 2 };
       var righe = Object.keys(per).map(function (k) { return per[k]; }).sort(function (a, b) { return (ORD_T[a.tipo] - ORD_T[b.tipo]) || a.username.localeCompare(b.username); });
       var giorni = {}, giorniNC = {}; ord.forEach(function (o) { if (o.stato === "ok") { giorni[o.data] = (giorni[o.data] || 0) + 1; if (o.nonConsumato) giorniNC[o.data] = (giorniNC[o.data] || 0) + 1; } });
-      var tot = righe.reduce(function (s, r) { s.pasti += r.pasti; s.presi += r.presi; s.nonConsumati += r.nonConsumati; s.variazioni += r.variazioni; s.annullati += r.annullati;
-        s.perTipo[r.tipo] = s.perTipo[r.tipo] || { pasti: 0, presi: 0, nonConsumati: 0, annullati: 0, persone: 0 }; var t = s.perTipo[r.tipo]; t.pasti += r.pasti; t.presi += r.presi; t.nonConsumati += r.nonConsumati; t.annullati += r.annullati; t.persone++; return s; },
-        { pasti: 0, presi: 0, nonConsumati: 0, variazioni: 0, annullati: 0, perTipo: {} });
+      var tot = righe.reduce(function (s, r) { s.pasti += r.pasti; s.addebiti += r.addebiti; s.prenotati += r.prenotati; s.nonConsumati += r.nonConsumati; s.variazioni += r.variazioni; s.annullati += r.annullati;
+        s.perTipo[r.tipo] = s.perTipo[r.tipo] || { pasti: 0, addebiti: 0, prenotati: 0, nonConsumati: 0, annullati: 0, persone: 0 }; var t = s.perTipo[r.tipo]; t.pasti += r.pasti; t.addebiti += r.addebiti; t.prenotati += r.prenotati; t.nonConsumati += r.nonConsumati; t.annullati += r.annullati; t.persone++; return s; },
+        { pasti: 0, addebiti: 0, prenotati: 0, nonConsumati: 0, variazioni: 0, annullati: 0, perTipo: {} });
       var rich = S.rows("richieste").filter(function (r) { return r.data.slice(0, 7) === mese; });
       // annotazioni di un pasto: tutto quello che serve per il controllo con le presenze
       function note(o, an) {
@@ -1048,7 +1048,7 @@ var MensaCore = (function () {
       var dettaglio = ord.filter(function (o) { return ["ok", "annullato"].indexOf(o.stato) >= 0; }).sort(function (a, b) { return a.data.localeCompare(b.data) || a.username.localeCompare(b.username); }).map(function (o) {
         var p = piattiCache[o.data] || (piattiCache[o.data] = piattiDel(o.data));
         var an = reg.filter(function (x) { return x.uid === o.uid && x.data === o.data && x.azione === "annulla"; }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; })[0];
-        return { uid: o.uid, preso: preso(o), note: note(o, an), data: o.data, giorno: giornoL(o.data), username: o.username, tipo: (per[o.uid] || {}).tipo || "", stato: o.stato === "ok" ? (o.nonConsumato ? "Non consumato" : preso(o) ? "Consumato" : "Prenotato") : "Annullato",
+        return { uid: o.uid, addebito: addebito(o), note: note(o, an), data: o.data, giorno: giornoL(o.data), username: o.username, tipo: (per[o.uid] || {}).tipo || "", stato: o.stato === "ok" ? (o.nonConsumato ? "Non consumato" : addebito(o) ? "Consumato" : "Prenotato") : "Annullato",
           motivoNC: o.stato === "ok" && o.nonConsumato ? (o.motivoNC || "") + (o.ncDa ? " (segnato da " + o.ncDa + ")" : "") : "", sblocco: !!o.sblocco,
           codici: splitCodes(o.scelte).map(function (t) { return breve(t); }).join(", "), piatti: splitCodes(o.scelte).map(function (t) { return nomeTok(p, t); }).join(", "),
           gruppi: sceltePerGruppo(p, splitCodes(o.scelte)), acqua: o.acqua === "G" ? "Gassata" : "Naturale",
@@ -1067,15 +1067,15 @@ var MensaCore = (function () {
     }
     function csvReport(R) {
       var q = function (v) { v = String(v == null ? "" : v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-      var L = [["REPORT MENSA " + R.mese], [], ["Tipo", "Utente", "Pasti presi", "Pasti ordinati", "Ordinati ma non consumati", "Annullamenti dopo l'invio", "Variazioni dopo l'invio", "Inseriti da gestori", "Ospite"]];
-      R.righe.forEach(function (r) { L.push([r.tipo, r.username, r.presi, r.pasti, r.nonConsumati, r.annullati, r.variazioni, r.perConto, r.ospite ? "SI" : ""]); });
-      L.push(["", "TOTALE", R.totali.presi, R.totali.pasti, R.totali.nonConsumati, R.totali.annullati, R.totali.variazioni]);
+      var L = [["REPORT MENSA " + R.mese], [], ["Tipo", "Utente", "Pasti da addebitare", "Di cui non consumati", "Ancora da fare", "Annullamenti dopo l'invio", "Variazioni dopo l'invio", "Inseriti da gestori", "Ospite"]];
+      R.righe.forEach(function (r) { L.push([r.tipo, r.username, r.addebiti, r.nonConsumati, r.prenotati, r.annullati, r.variazioni, r.perConto, r.ospite ? "SI" : ""]); });
+      L.push(["", "TOTALE", R.totali.addebiti, R.totali.nonConsumati, R.totali.prenotati, R.totali.annullati, R.totali.variazioni]);
       if (R.eventi && R.eventi.length) { L.push([], ["VARIAZIONI E APPROVAZIONI"], ["Giorno", "Data/ora", "Evento", "Da", "Dettaglio"]);
         R.eventi.forEach(function (e) { L.push([it(e.data), tsIt(e.ts), e.cosa, e.chi, e.det]); }); }
       return "﻿" + L.map(function (r) { return r.map(q).join(";"); }).join("\r\n");
     }
 
-    /* ---------- report per persona (PDF): pasti presi in alto, sotto tutti i giorni con annullamenti e note; una persona per foglio ---------- */
+    /* ---------- report per persona (PDF): pasti da addebitare in alto, sotto tutti i giorni con annullamenti e note; una persona per foglio ---------- */
     var MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
     function htmlPersone(mese, uid, stamp) {
       var R = calcReport(mese), titoloMese = cap(MESI[+mese.slice(5) - 1]) + " " + mese.slice(0, 4);
@@ -1085,14 +1085,14 @@ var MensaCore = (function () {
       return righe.map(function (r, i) {
         var dett = R.dettaglio.filter(function (d) { return d.uid === r.uid; }), prima = dett.filter(function (d) { return d.stato === "Annullato" && !d.dopoChiusura; }).length;
         var h = '<div class="foglio" style="' + FONT + '">' + testata("Report per persona · " + r.tipo, r.username, titoloMese) +
-          riquadri([["Pasti presi", r.presi], ["Ordinati, non consumati", r.nonConsumati, r.nonConsumati ? "#C62828" : null], ["Annullati dopo l'invio", r.annullati, r.annullati ? "#E0B400" : null], ["Annullati prima", prima]].concat(r.prenotati ? [["Ancora da fare", r.prenotati]] : []));
+          riquadri([["Pasti da addebitare", r.addebiti], ["Di cui non consumati", r.nonConsumati, r.nonConsumati ? "#C62828" : null], ["Annullati dopo l'invio", r.annullati, r.annullati ? "#E0B400" : null], ["Annullati prima", prima]].concat(r.prenotati ? [["Ancora da fare", r.prenotati]] : []));
         h += '<table style="width:100%;border-collapse:collapse"><tr><th style="' + TH + 'width:17%">DATA</th><th style="' + TH + 'width:14%">STATO</th><th style="' + TH + '">PIATTI</th><th style="' + TH + 'width:31%">NOTE</th></tr>';
         dett.forEach(function (d, k) {
           var bg = k % 2 ? "background:" + BAND_ + ";" : "", T = TD + "padding:4px 8px;font-size:11px;" + bg;
           h += '<tr style="page-break-inside:avoid"><td style="' + T + 'white-space:nowrap">' + cap(giornoB(d.data)) + " " + it(d.data) + '</td><td style="' + T + "font-weight:600;color:" + COL[d.stato] + '">' + d.stato + '</td><td style="' + T + '">' + esc(d.piatti) + '</td><td style="' + T + '">' + esc(d.note) + "</td></tr>";
         });
-        h += '<tr><td colspan="4" style="padding:7px 8px;font-size:13px;font-weight:700;border-top:2px solid ' + B_ + '">Totale pasti presi: ' + r.presi + "</td></tr></table>" +
-          '<p style="font-size:10px;color:' + MUTE_ + ';margin:8px 0 0">Pasto preso = prenotato, non annullato e non segnato come non consumato.</p>';
+        h += '<tr><td colspan="4" style="padding:7px 8px;font-size:13px;font-weight:700;border-top:2px solid ' + B_ + '">Totale pasti da addebitare: ' + r.addebiti + "</td></tr></table>" +
+          '<p style="font-size:10px;color:' + MUTE_ + ';margin:8px 0 0">Pasto da addebitare = ordinato e non annullato, anche se non consumato.</p>';
         return h + piede((righe.length > 1 ? "Foglio " + (i + 1) + " di " + righe.length + " · " : "") + (stamp || "")) + "</div>";
       }).join("");
     }
@@ -1233,9 +1233,9 @@ var MensaCore = (function () {
       if (c.emailAmministrazione && feriale && +n.date.slice(8) <= 7 && !giaFatto("report_" + mesePrec)) {
         segnaFatto("report_" + mesePrec);
         var R = calcReport(mesePrec);
-        manda(c.emailAmministrazione, "Mensa – report " + mesePrec, "Report mensile della mensa: " + R.totali.presi + " pasti presi, " + R.totali.nonConsumati + " ordinati ma non consumati, " + R.totali.annullati + " annullamenti dopo l'invio dell'ordine.\n" +
+        manda(c.emailAmministrazione, "Mensa – report " + mesePrec, "Report mensile della mensa: " + R.totali.addebiti + " pasti da addebitare (di cui " + R.totali.nonConsumati + " non consumati), " + R.totali.annullati + " annullamenti dopo l'invio dell'ordine.\n" +
           "Il file Excel completo e i fogli per persona si scaricano dalla app: Gestione → Report.\n\n" +
-          R.righe.map(function (r) { return r.username + ": " + r.presi + " pasti presi, " + r.annullati + " annullamenti"; }).join("\n"),
+          R.righe.map(function (r) { return r.username + ": " + r.addebiti + " pasti da addebitare, " + r.annullati + " annullamenti"; }).join("\n"),
           { name: "mensa_report_" + mesePrec + ".csv", csv: csvReport(R) }, "report");
         fatti.push("report");
       }

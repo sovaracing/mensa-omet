@@ -71,7 +71,7 @@
       pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.25, footer: 0.25 } },
       headerFooter: { oddFooter: "&L&8Omet Foodtech · Mensa&R&8Stampa del &D ore &T" }
     });
-    [13, 12, 15, 44, 46].forEach(function (w, i) { ws.getColumn(i + 1).width = w; });
+    [18, 18, 15, 41, 43].forEach(function (w, i) { ws.getColumn(i + 1).width = w; });
     var pieno = { type: "pattern", pattern: "solid", fgColor: { argb: BLU } };
     ws.mergeCells("A1:E1"); var t = ws.getCell("A1"); t.value = "Mensa Omet – " + meseL(R.mese) + " · scheda persona"; t.font = { bold: true, size: 14, color: { argb: "FFFFFFFF" } }; t.fill = pieno; t.alignment = { vertical: "middle" }; ws.getRow(1).height = 24;
     ws.getCell("A2").value = "Persona"; ws.getCell("A2").font = { bold: true, color: { argb: BLU } }; ws.getCell("A2").alignment = { vertical: "middle" };
@@ -83,10 +83,12 @@
     var fine = 3 + Math.max(righeDett.length, 1), D = function (c) { return "Dettaglio!$" + c + "$4:$" + c + "$" + fine; };
     var mie = righeDett.filter(function (r) { return r.u === nomi[0]; });
     var conta = function (stato) { return { formula: 'SUMPRODUCT((' + D("C") + '=$B$2)*(' + D("E") + '="' + stato + '"))', result: mie.filter(function (r) { return r.s === stato; }).length }; };
-    [["A", "Pasti presi", "Consumato"], ["B", "Non consumati", "Non consumato"], ["C", "Annullati", "Annullato"], ["D", "Ancora da fare", "Prenotato"]].forEach(function (x) {
+    // da addebitare = consumati + non consumati (colonna "Da addebitare" del Dettaglio)
+    var addebiti = { formula: "SUMIF(" + D("C") + ",$B$2," + D("F") + ")", result: mie.reduce(function (s, r) { return s + r.pr; }, 0) };
+    [["A", "Pasti da addebitare", null], ["B", "Di cui non consumati", "Non consumato"], ["C", "Annullati", "Annullato"], ["D", "Ancora da fare", "Prenotato"]].forEach(function (x) {
       var a = ws.getCell(x[0] + "4"), b = ws.getCell(x[0] + "5");
       a.value = x[1]; a.font = { size: 9, color: { argb: "FF5D6B7C" } }; a.border = { top: { style: "medium", color: { argb: BLU } } };
-      b.value = conta(x[2]); b.font = { bold: true, size: x[0] === "A" ? 20 : 14, color: { argb: x[0] === "A" ? BLU : "FF1B2430" } }; b.alignment = { horizontal: "left", vertical: "middle" };
+      b.value = x[2] ? conta(x[2]) : addebiti; b.font = { bold: true, size: x[0] === "A" ? 20 : 14, color: { argb: x[0] === "A" ? BLU : "FF1B2430" } }; b.alignment = { horizontal: "left", vertical: "middle" };
     });
     ws.getRow(5).height = 28;
     ["Data", "Giorno", "Stato", "Piatti", "Note"].forEach(function (x, i) { var c = ws.getCell(7, i + 1); c.value = x; c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = pieno; c.alignment = { vertical: "middle" }; });
@@ -102,7 +104,7 @@
       });
       row.height = 25;
     }
-    var ult = 7 + RIGHE, tr = ws.getRow(ult + 1); tr.getCell(1).value = "Totale pasti presi"; tr.getCell(3).value = { formula: "A5", result: conta("Consumato").result };
+    var ult = 7 + RIGHE, tr = ws.getRow(ult + 1); tr.getCell(1).value = "Totale pasti da addebitare"; tr.getCell(3).value = { formula: "A5", result: addebiti.result };
     tr.font = { bold: true, size: 12 }; tr.height = 22; for (var z = 1; z <= 5; z++) tr.getCell(z).border = { top: { style: "medium", color: { argb: BLU } } }; tr.getCell(3).alignment = { horizontal: "left" };
     ws.addConditionalFormatting({ ref: "A8:E" + ult, rules: [
       { type: "expression", priority: 1, formulae: ['AND($A8<>"",OR($C8="Annullato",$C8="Non consumato"))'], style: { font: { color: { argb: ROSSO } }, border: { bottom: { style: "thin", color: { argb: LINEA } } } } },
@@ -123,26 +125,26 @@
     // 1) per persona
     // prima i dipendenti, poi gli interinali (e gli ospiti); subtotali per tipo sotto l'elenco
     var PT = R.totali.perTipo || {}, subt = ["Dipendente", "Interinale", "Ospite"].filter(function (t) { return PT[t]; }).map(function (t) {
-      return { t: "", u: "Totale " + { Dipendente: "dipendenti", Interinale: "interinali", Ospite: "ospiti" }[t] + " (" + PT[t].persone + ")", pr: PT[t].presi, p: PT[t].pasti, nc: PT[t].nonConsumati, a: PT[t].annullati }; });
+      return { t: "", u: "Totale " + { Dipendente: "dipendenti", Interinale: "interinali", Ospite: "ospiti" }[t] + " (" + PT[t].persone + ")", pr: PT[t].addebiti, p: PT[t].prenotati || "", nc: PT[t].nonConsumati, a: PT[t].annullati }; });
     foglio(wb, "Per persona", "Mensa Omet – " + meseL(R.mese) + " · riepilogo per persona", sub, [
-      { k: "t", t: "Tipo", w: 12 }, { k: "u", t: "Utente", w: 26 }, { k: "pr", t: "Pasti presi", w: 11, n: 1 }, { k: "p", t: "Pasti ordinati", w: 12, n: 1 }, { k: "nc", t: "Ordinati ma non consumati", w: 15, n: 1 },
+      { k: "t", t: "Tipo", w: 12 }, { k: "u", t: "Utente", w: 26 }, { k: "pr", t: "Pasti da addebitare", w: 13, n: 1 }, { k: "nc", t: "Di cui non consumati", w: 13, n: 1 }, { k: "p", t: "Ancora da fare", w: 12, n: 1 },
       { k: "a", t: "Annullamenti dopo l'invio", w: 15, n: 1 }, { k: "v", t: "Variazioni dopo l'invio", w: 14, n: 1 }, { k: "c", t: "Inseriti da gestori", w: 12, n: 1 }, { k: "o", t: "Ospite", w: 9, n: 1 }
-    ], R.righe.map(function (r) { return { t: r.tipo || "", u: nome[r.uid], pr: r.presi, p: r.pasti, nc: r.nonConsumati || "", a: r.annullati || "", v: r.variazioni || "", c: r.perConto || "", o: r.ospite ? "Sì" : "" }; }), {
-      totale: subt.concat([{ t: "", u: "TOTALE", pr: R.totali.presi, p: R.totali.pasti, nc: R.totali.nonConsumati || 0, a: R.totali.annullati, v: R.totali.variazioni }]),
-      evidenzia: function (row, r) { row.getCell(3).font = { bold: true }; if (r.nc) row.getCell(5).font = { bold: true, color: { argb: ROSSO } }; if (r.a >= 2) row.getCell(6).font = { bold: true, color: { argb: ROSSO } }; }
+    ], R.righe.map(function (r) { return { t: r.tipo || "", u: nome[r.uid], pr: r.addebiti, p: r.prenotati || "", nc: r.nonConsumati || "", a: r.annullati || "", v: r.variazioni || "", c: r.perConto || "", o: r.ospite ? "Sì" : "" }; }), {
+      totale: subt.concat([{ t: "", u: "TOTALE", pr: R.totali.addebiti, p: R.totali.prenotati || "", nc: R.totali.nonConsumati || 0, a: R.totali.annullati, v: R.totali.variazioni }]),
+      evidenzia: function (row, r) { row.getCell(3).font = { bold: true }; if (r.nc) row.getCell(4).font = { bold: true, color: { argb: ROSSO } }; if (r.a >= 2) row.getCell(6).font = { bold: true, color: { argb: ROSSO } }; }
     });
     // 2) scheda di una persona (menu a tendina) e 3) dettaglio pasti
     var prog = {}, dett = R.dettaglio.map(function (r) {
       var g = r.gruppi || {}, n = nome[r.uid] || r.username; prog[n] = (prog[n] || 0) + 1;
-      return { d: data(r.data), g: r.giorno, u: n, t: r.tipo || "", s: r.stato, pr: r.preso ? 1 : 0, p1: g.primo || "", p2: g.secondo || "", p3: g.contorno || "", a: r.acqua,
+      return { d: data(r.data), g: r.giorno, u: n, t: r.tipo || "", s: r.stato, pr: r.addebito ? 1 : 0, p1: g.primo || "", p2: g.secondo || "", p3: g.contorno || "", a: r.acqua,
         no: r.note || "", x: quando(r.annullatoIl), y: r.stato === "Annullato" ? (r.dopoChiusura ? "Sì" : "No") : "", z: r.annullatoDa || "", i: r.inseritoDa, pi: r.piatti || "", ch: n + "|" + prog[n] };
     });
     if (R.righe.length) schedaPersona(wb, R, R.righe.map(function (r) { return nome[r.uid]; }), dett, { piatti: "P", note: "K", chiave: "Q" });
     var wd = foglio(wb, "Dettaglio", "Mensa Omet – " + meseL(R.mese) + " · dettaglio pasti", sub, [
-      { k: "d", t: "Data", w: 11, d: 1 }, { k: "g", t: "Giorno", w: 11 }, { k: "u", t: "Utente", w: 22 }, { k: "t", t: "Tipo", w: 11 }, { k: "s", t: "Stato", w: 14 }, { k: "pr", t: "Pasto preso", w: 8, n: 1 },
+      { k: "d", t: "Data", w: 11, d: 1 }, { k: "g", t: "Giorno", w: 11 }, { k: "u", t: "Utente", w: 22 }, { k: "t", t: "Tipo", w: 11 }, { k: "s", t: "Stato", w: 14 }, { k: "pr", t: "Da addebitare", w: 11, n: 1 },
       { k: "p1", t: "Primo", w: 24, wrap: 1 }, { k: "p2", t: "Secondo", w: 22, wrap: 1 }, { k: "p3", t: "Contorno, frutta o dolce", w: 22, wrap: 1 }, { k: "a", t: "Acqua", w: 10 }, { k: "no", t: "Note", w: 40, wrap: 1 },
       { k: "x", t: "Annullato il", w: 16 }, { k: "y", t: "Dopo l'invio", w: 9, n: 1 }, { k: "z", t: "Annullato da", w: 14 }, { k: "i", t: "Inserito da", w: 15 }, { k: "pi", t: "Piatti", w: 10 }, { k: "ch", t: "Chiave", w: 10 }
-    ], dett, { filtrato: { col: 6, testo: "◄ pasti presi nelle righe filtrate", totale: R.totali.presi },
+    ], dett, { filtrato: { col: 6, testo: "◄ pasti da addebitare nelle righe filtrate", totale: R.totali.addebiti },
       evidenzia: function (row, r) { if (r.y === "Sì" || r.s === "Non consumato") row.getCell(5).font = { bold: true, color: { argb: ROSSO } }; } });
     ["pi", "ch"].forEach(function (k) { wd.getColumn(k).hidden = true; });   // servono solo alla Scheda persona
     wd.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3 + Math.max(dett.length, 1), column: 15 } };
