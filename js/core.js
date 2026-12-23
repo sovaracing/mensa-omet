@@ -118,7 +118,13 @@ var MensaCore = (function () {
 
     /* ---------- tempo e finestre ---------- */
     function now() { return C.parts(); }
-    function apertura(lun, c) { c = c || cfg(); return { date: addDays(lun, -7 + (+c.aperturaGiorno - 1)), time: "00:00" }; }
+    // la settimana si apre nella settimana di mensa precedente: se in mezzo ci sono settimane senza menu (ferie, al massimo 5) si apre prima della pausa
+    function settPrima(lun) {
+      var min = addDays(lun, -42), prec = addDays(lun, -7), l = "";
+      S.rows("menu").forEach(function (r) { if (r.lunedi < lun && r.lunedi >= min && r.lunedi > l) l = r.lunedi; });
+      return l && l < prec ? l : prec;
+    }
+    function apertura(lun, c) { c = c || cfg(); return { date: addDays(settPrima(lun), +c.aperturaGiorno - 1), time: "00:00" }; }
     function chiusuraSett(lun, c) { c = c || cfg(); return { date: addDays(lun, -7 + (+c.chiusuraGiorno - 1)), time: c.chiusuraOra }; }
     // stato di un giorno: "futuro" (non ancora prenotabile) · "aperto" (si prenota e si cambia liberamente)
     // "chiuso" (ordine inviato: si può solo annullare entro il cutoff del giorno) · "concluso"
@@ -226,11 +232,12 @@ var MensaCore = (function () {
       S.rows("menu").forEach(function (r) { (map[r.lunedi] = map[r.lunedi] || { lunedi: r.lunedi, settimana: r.settimana, giorni: {} }).giorni[r.data] = 1; });
       return Object.keys(map).sort().map(function (k) { var w = map[k]; return { lunedi: k, settimana: w.settimana, giorni: Object.keys(w.giorni).sort() }; });
     }
-    // gli utenti vedono solo la settimana in corso e quella dopo; addetti e admin tutte
+    // gli utenti vedono solo la settimana in corso e la prossima con il menu (anche dopo una pausa); addetti e admin tutte
     function settimaneVisibili(u) {
       var all = tutteSettimane();
       if (isAddetto(u)) return all;
-      var l0 = lunedi(now().date), l1 = addDays(l0, 7);
+      var l0 = lunedi(now().date), pros = all.filter(function (w) { return w.lunedi > l0; })[0];
+      var l1 = pros && settPrima(pros.lunedi) <= l0 ? pros.lunedi : addDays(l0, 7);
       return all.filter(function (w) { return w.lunedi === l0 || w.lunedi === l1; });
     }
     function chiusa(lun) { return S.rows("comunicati").some(function (r) { return r.motivo === "chiusura" && lunedi(r.data) === lun; }) || passato(now(), chiusuraSett(lun)); }
