@@ -1,27 +1,21 @@
-/* Omet – Mensa · service worker: app installabile, apertura veloce e senza rete.
-   Le chiamate al backend (Google Apps Script) non passano mai dalla cache. */
-const CACHE = "omet-mensa-v0.6";
-const SHELL = ["./", "index.html", "config.js", "manifest.webmanifest", "js/core.js", "js/demo-env.js", "js/menu-pdf.js", "js/report-excel.js", "js/demo-menu.js",
-  "icons/logo-bianco.png", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "icons/favicon-64.png"];
-self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); });
+/* Omet – Mensa · service worker della PAGINA DI AVVISO (dicembre 2026).
+   Entra subito in funzione: chi ha l'app aperta o installata passa all'avviso senza premere "Aggiorna".
+   Non tocca i dati salvati nel telefono (localStorage). */
+const CACHE = "omet-mensa-avviso-1";
+const SHELL = ["./", "manifest.webmanifest", "icons/logo-bianco.png", "icons/icon-192.png", "icons/favicon-64.png", "icons/apple-touch-icon.png"];
+self.addEventListener("install", e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" }))))); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("omet-mensa-") && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener("message", e => { if (e.data === "skipWaiting") self.skipWaiting(); });
 self.addEventListener("fetch", e => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== "GET" || u.origin !== location.origin) return;           // backend e siti esterni: sempre in rete
-  if (r.mode === "navigate") {                                                // pagina: rete, se manca la copia salvata
-    e.respondWith(fetch(r).then(res => { const c = res.clone(); caches.open(CACHE).then(k => k.put("index.html", c)); return res; })
-      .catch(() => caches.match("index.html")));
+  if (r.method !== "GET" || u.origin !== location.origin) return;
+  const radice = u.pathname.endsWith("/") || u.pathname.endsWith("/index.html");
+  if (r.mode === "navigate" && radice) {            // pagina: sempre dalla rete (senza copie vecchie), se manca la rete l'avviso salvato
+    e.respondWith(fetch(r.url, { cache: "no-store" }).catch(() => caches.match("./")));
     return;
   }
-  if (u.pathname.endsWith("config.js")) {                                     // configurazione: rete prima, così il cambio di indirizzo vale subito
-    e.respondWith(fetch(r).then(res => { const c = res.clone(); caches.open(CACHE).then(k => k.put(r, c)); return res; }).catch(() => caches.match(r)));
-    return;
-  }
-  e.respondWith(caches.match(r).then(hit => hit || fetch(r).then(res => {      // resto: cache, poi rete (pdf.js si salva al primo uso)
-    if (res.ok) { const c = res.clone(); caches.open(CACHE).then(k => k.put(r, c)); }
-    return res;
-  })));
+  if (r.mode === "navigate" || radice) return;      // altre pagine e controllo di ripartenza: rete
+  e.respondWith(fetch(r).catch(() => caches.match(r)));   // file: rete, poi copia salvata
 });
