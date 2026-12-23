@@ -1,9 +1,11 @@
 /* Omet – Mensa · service worker: app installabile, apertura veloce e senza rete.
    Le chiamate al backend (Google Apps Script) non passano mai dalla cache. */
-const CACHE = "omet-mensa-v0.6";
+const CACHE = "omet-mensa-v0.7";
 const SHELL = ["./", "index.html", "config.js", "manifest.webmanifest", "js/core.js", "js/demo-env.js", "js/menu-pdf.js", "js/report-excel.js", "js/demo-menu.js",
   "icons/logo-bianco.png", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png", "icons/favicon-64.png"];
-self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); });
+self.addEventListener("install", e => { 
+  e.waitUntil(caches.keys().then(ks => { if (ks.some(k => k.startsWith("omet-mensa-avviso"))) self.skipWaiting(); })   // dopo la pagina di avviso: entra subito
+    .then(() => caches.open(CACHE)).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" }))))); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("omet-mensa-") && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });

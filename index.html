@@ -173,7 +173,9 @@ table.nomi td{white-space:normal;min-width:120px;vertical-align:top}
 .tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
 .tabs button{border:0;background:none;color:var(--mute);padding:10px 12px;cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;font-weight:600}
 .tabs button[aria-selected="true"]{color:var(--omet);border-color:var(--omet)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.tiles.t3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:640px){.tiles.t3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .tile{border:1px solid var(--line);border-top:4px solid var(--omet);border-radius:var(--r);padding:8px 10px;background:var(--paper)}
 .tile.warn{border-top-color:var(--warn)} .tile.bad{border-top-color:var(--bad)} .tile.ok{border-top-color:var(--ok)}
 .big{font-size:28px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1}
@@ -482,7 +484,7 @@ const GG=["","lunedì","martedì","mercoledì","giovedì","venerdì","sabato","d
 function quando(x){ return `${GIORNI_L[pd(x.date).getDay()].toLowerCase()} ${it(x.date).slice(0,5)} alle ${x.time}` }
 function statoSettimanaTxt(w){
   if(w.aperta) return {cls:"ok",t:`✓ Prenotazioni aperte fino a <b>${quando(w.chiude)}</b>.`};
-  if(w.chiusa) return {cls:"",t:`i&nbsp; Prenotazioni chiuse ${quando(w.chiude)}: l'ordine è partito per la mensa. Ora puoi solo <b>chiedere l'annullamento</b> di un pasto entro le <b>${esc(S.cfg.cutoff)}</b> del giorno: lo approva un gestore mensa${S.cfg.variazioni?" (o cambiarlo)":""}.`};
+  if(w.chiusa) return {cls:"",t:`i&nbsp; Prenotazioni chiuse ${quando(w.chiude)}: l'ordine è partito per la mensa. Per un pasto già prenotato puoi <b>chiedere l'annullamento</b>${S.cfg.variazioni?" (o cambiarlo)":""} entro le <b>${esc(S.cfg.cutoff)}</b> del giorno: lo approva un gestore mensa.`};
   return {cls:"",t:`i&nbsp; Le prenotazioni si aprono <b>${quando(w.apre)}</b>.`};
 }
 function cardOggi(){
@@ -493,7 +495,7 @@ function cardOggi(){
     <span class="cosa">${ok?esc(riassunto(o,g)):"Oggi non hai prenotato il pasto"}</span>
     ${ok&&po.stato==="chiuso"?`<span style="font-size:13px;opacity:.85">${o.richiesta&&o.richiesta.stato==="attesa"?"⏳ Annullamento richiesto: in attesa di un gestore mensa":S.me.ruolo==="utente"?"Non vieni? Chiedi l'annullamento entro le "+esc(S.cfg.cutoff):"Non vieni? Annulla entro le "+esc(S.cfg.cutoff)}</span>`:""}
     ${ok&&o.attesaConferma?`<span style="font-size:13px;opacity:.85">⏳ In attesa di conferma (invio dell'ordine aggiornato alla mensa)</span>`:""}
-    ${o&&["attesa","approvato"].includes(o.stato)?`<span style="font-size:13px;opacity:.85">⏳ Ordine sbloccato: ${o.stato==="attesa"?"in attesa di approvazione":"approvato, in attesa di conferma"}</span>`:""}
+    ${o&&["attesa","approvato"].includes(o.stato)?`<span style="font-size:13px;opacity:.85">⏳ Prenotato dopo la chiusura: ${o.stato==="attesa"?"in attesa di approvazione":"approvato, in attesa di conferma"}</span>`:""}
     ${!ok&&o&&o.annullatoDa?`<span style="font-size:13px;opacity:.85">Annullato da ${esc(o.annullatoDa)} ${esc(ilAlle(o.annullatoIl))}</span>`:""}</button>`;
 }
 function renderWeek(app){
@@ -516,6 +518,7 @@ function renderWeek(app){
      else if(ok){pill=g.stato==="concluso"?`<span class="badge neu">✓ Consumato</span>`:`<span class="badge ok">✓ Prenotato</span>`;sum=riassunto(o,g)}
      else if(o&&o.stato==="annullato"){pill=`<span class="badge neu">— Annullato</span>`;sum=o.annullatoDa?"Annullato da "+o.annullatoDa+" "+ilAlle(o.annullatoIl):"Nessun pasto"}
      else if(g.stato==="aperto"){pill='<span class="badge info">i Da scegliere</span>';sum="Tocca per scegliere"}
+     else if(g.stato==="chiuso"&&m.sblocco&&m.sblocco.attivo){pill='<span class="badge info">i Prenotabile con approvazione</span>';sum="Tocca per scegliere"}
      else if(g.stato==="futuro"){pill='<span class="badge neu">— Non ancora aperto</span>';sum="Si apre "+quando(m.apre)}
      else{pill='<span class="badge neu">— Nessun pasto</span>';sum=""}
      return `<button class="day ${g.data===today?"today":""} ${g.data<today?"past":""}" data-day="${g.data}"><span class="d"><small>${GIORNI[d.getDay()]}</small><b>${String(d.getDate()).padStart(2,"0")}</b></span><span class="s">${pill}<span class="sum">${esc(sum)}</span></span><span class="chev">›</span></button>`}).join("")}</div>
@@ -535,20 +538,20 @@ function renderWeek(app){
   bindSblocco(m);
   bindInstall();
 }
-/* ---- sblocco ordine (chi era assente quando si è chiuso l'ordine) ---- */
+/* ---- prenotazioni dopo la chiusura: si scelgono i giorni, si inviano, un gestore approva ---- */
 function boxSblocco(m){
-  const sb=m.sblocco; if(!sb)return""; const u=sb.ultimo, x=u&&u.stato;
-  if(sb.puoiRichiedere)return`<div class="avviso">🔓 Non hai prenotato pasti per questa settimana. ${x==="rifiutato"?"La richiesta di sblocco precedente non è stata accettata"+(u.motivo?": "+esc(u.motivo):"")+". ":"Se eri assente quando si è chiuso l'ordine "}puoi chiedere lo <b>sblocco</b> (entro ${esc(sb.scade)}): un gestore mensa lo approva.<div class="row" style="margin-top:8px"><button class="btn sm primary" id="rsbl">Richiedi sblocco ordine</button></div></div>`;
-  if(x==="richiesto")return`<div class="avviso warn">⏳ Richiesta di sblocco inviata il ${esc(tsIt(u.ts))}: attendi che un gestore mensa sblocchi l'ordine.</div>`;
-  if(x==="sbloccato")return`<div class="avviso warn">🔓 <b>Ordine sbloccato</b> da ${esc(u.sbloccatoDa)}. Tocca i giorni e scegli i pasti, poi premi <b>Invia i pasti della settimana</b>. Dopo l'invio un gestore mensa li deve approvare (ogni giorno entro le ${esc(sb.approvaEntro)} del giorno stesso).
-    <div class="row" style="margin-top:8px"><button class="btn sm primary" id="isbl" ${sb.bozze?"":"disabled"}>Invia i pasti della settimana${sb.bozze?" ("+sb.bozze+")":""}</button></div></div>`;
-  if(x==="inviato")return`<div class="avviso warn">⏳ Pasti inviati il ${esc(tsIt(u.inviatoIl))}: <b>in attesa di approvazione</b> di un gestore mensa.</div>`;
-  return"";
+  const sb=m.sblocco; if(!sb||!(sb.attivo||sb.inAttesa))return"";
+  let h="";
+  if(sb.bozze)h+=`<div class="avviso warn">⚠ <b>${plur(sb.bozze,"pasto scelto ma non ancora inviato","pasti scelti ma non ancora inviati")}.</b> Senza invio non vale: un gestore mensa deve approvarlo entro le ${esc(sb.approvaEntro)} del giorno.
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="isbl">Invia per l'approvazione (${sb.bozze})</button></div></div>`;
+  if(sb.inAttesa)h+=`<div class="avviso warn">⏳ ${plur(sb.inAttesa,"pasto inviato","pasti inviati")}: <b>in attesa di approvazione</b> di un gestore mensa.</div>`;
+  if(!h)h=`<div class="avviso">i&nbsp; L'ordine della settimana è già partito, ma puoi ancora prenotare i giorni che ti mancano, <b>entro le ${esc(sb.cutoff)} del giorno</b>. Tocca un giorno, scegli e invia: un gestore mensa deve approvare.</div>`;
+  return h;
 }
-function bindSblocco(m){
-  if($("#rsbl"))$("#rsbl").onclick=async()=>{try{const r=await api("richiediSblocco",{lunedi:m.lunedi});setWeek(r.settimana);render();condividi("Richiesta di sblocco inviata","Avvisa un gestore mensa (facoltativo):",r.condividi,"Richiesta di sblocco ordine mensa")}catch(e){toast(e.message)}};
-  if($("#isbl"))$("#isbl").onclick=async()=>{try{const r=await api("inviaSblocco",{lunedi:m.lunedi});setWeek(r.settimana);render();condividi("Pasti inviati","Ora un gestore mensa deve approvarli. Puoi avvisarlo (facoltativo):",r.condividi,"Pasti da approvare – ordine sbloccato")}catch(e){toast(e.message)}};
+async function inviaBozze(lunedi){
+  try{const r=await api("inviaSblocco",{lunedi});setWeek(r.settimana);await afterChange(r.settimana);condividi("Inviato: ora serve l'approvazione","Un gestore mensa deve approvare. Puoi avvisarlo (facoltativo):",r.condividi,"Pasti da approvare")}catch(e){toast(e.message)}
 }
+function bindSblocco(m){ if($("#isbl"))$("#isbl").onclick=()=>{$("#isbl").disabled=true;inviaBozze(m.lunedi).then(()=>{if($("#isbl"))$("#isbl").disabled=false})}; }
 
 /* ===================== pannelli ===================== */
 function sheet(html, onClose){
@@ -577,21 +580,20 @@ function openDay(g, perConto){
   // perConto: {uid, username, ospite, ordine} quando l'addetto ordina per un altro
   const ex = perConto ? perConto.ordine : g.ordine;
   const exOk = !!(ex&&ex.stato==="ok");
-  const sbw = !perConto&&S.wdata&&S.wdata.sblocco, sbAttivo = !!(sbw&&sbw.ultimo&&sbw.ultimo.stato==="sbloccato");
   const exBozza = !!(ex&&ex.stato==="bozza"), exSbl = !!(ex&&["attesa","approvato"].includes(ex.stato));
   const pref = perConto ? "N" : (S.me.acqua==="G"?"G":"N");
   let sel=new Set(exOk||exBozza||exSbl?ex.scelte:[]), acqua=(exOk||exBozza||exSbl)&&ex.acqua?ex.acqua:pref;
   const tokDi=c=>[...sel].find(t=>tokC(t)===c);
   const addetto=S.me.ruolo!=="utente";
   const st=g.stato;   // futuro | aperto | chiuso | concluso
-  const modoSblocco=sbAttivo&&st==="chiuso"&&(!ex||["bozza","decaduto","rifiutato"].includes(ex.stato));   // ordine sbloccato: si compila e poi si invia tutto
+  const modoSblocco=!perConto&&!addetto&&st==="chiuso"&&!exOk&&!exSbl;   // dopo la chiusura, giorno senza pasto: si sceglie, si invia, un gestore approva
   const canEdit=!S.offline&&(modoSblocco||addetto||st==="aperto"||(st==="chiuso"&&S.cfg.variazioni&&exOk));
   const rich=!perConto&&ex&&ex.richiesta, inAttesa=!!(rich&&rich.stato==="attesa"&&st!=="concluso");
   const canCancel=!S.offline&&((exOk&&!inAttesa&&(addetto||st==="aperto"||st==="chiuso"))||(exBozza&&modoSblocco));
   const chiede=!addetto&&st==="chiuso"&&!exBozza;   // dopo l'invio l'utente chiede, un gestore approva
   const L=S.cfg.limiti;
   let sh;
-  const badge=()=>st==="aperto"?`<span class="badge ok">✓ Prenotabile</span>`:st==="chiuso"?`<span class="badge ${addetto?"warn":"neu"}">${addetto?"⚠ Ordine già inviato · modifica da gestore":"— Ordine inviato · annullamento su richiesta entro le "+esc(S.cfg.cutoff)}</span>`:st==="futuro"?`<span class="badge neu">— Non ancora aperto</span>`:`<span class="badge ${addetto?"warn":"neu"}">${addetto?"⚠ Giorno concluso · modifica da gestore":"— Concluso"}</span>`;
+  const badge=()=>st==="aperto"?`<span class="badge ok">✓ Prenotabile</span>`:st==="chiuso"?`<span class="badge ${addetto?"warn":"neu"}">${addetto?"⚠ Ordine già inviato · modifica da gestore":""+(modoSblocco?"— Con approvazione, entro le ":"— Ordine inviato · annullamento su richiesta entro le ")+esc(S.cfg.cutoff)}</span>`:st==="futuro"?`<span class="badge neu">— Non ancora aperto</span>`:`<span class="badge ${addetto?"warn":"neu"}">${addetto?"⚠ Giorno concluso · modifica da gestore":"— Concluso"}</span>`;
   const draw=()=>{
     const cnt=c=>[...sel].filter(k=>grp(g.piatti.find(x=>x.c===tokC(k))?.cat)===c).length;
     const d=pd(g.data);
@@ -608,20 +610,20 @@ function openDay(g, perConto){
      ${inAttesa?`<div class="avviso warn">⏳ Hai chiesto l'annullamento il ${esc(tsIt(rich.ts))}. Un gestore mensa deve approvarlo entro le <b>${esc(S.cfg.approvazioniFino||"10:00")}</b>: fino ad allora il pasto resta prenotato.
         <div class="row" style="margin-top:8px">${bottoniCondividi(rich.testo||testoRichiestaC(g,ex),"Richiesta di annullamento pasto")}<button class="btn sm" id="ritira">Ritira la richiesta</button></div></div>`:""}
      ${rich&&!inAttesa&&exOk&&(rich.stato==="rifiutata"||rich.stato==="scaduta")?`<div class="avviso">i&nbsp; Richiesta di annullamento ${rich.stato==="rifiutata"?"non accettata da "+esc(rich.gestitoDa)+(rich.motivo?": "+esc(rich.motivo):""):"scaduta alle "+esc(S.cfg.approvazioniFino||"10:00")}. Il pasto resta confermato.</div>`:""}
-     ${modoSblocco?`<div class="avviso warn">🔓 <b>Ordine sbloccato.</b> Scegli il pasto e salva. Quando hai scelto tutti i giorni premi <b>Invia i pasti della settimana</b>: un gestore mensa deve approvarli.</div>`:""}
+     ${modoSblocco?`<div class="avviso warn">⚠ L'ordine della settimana è già partito: puoi prenotare lo stesso entro le <b>${esc(S.cfg.cutoff)}</b> di questo giorno, ma <b>un gestore mensa deve approvare</b> (entro le ${esc(S.cfg.approvazioniFino||"10:00")}).</div>`:""}
      ${ex&&ex.stato==="attesa"?`<div class="avviso warn">⏳ Pasto inviato: <b>in attesa di approvazione</b> di un gestore mensa (entro le ${esc(S.cfg.approvazioniFino||"10:00")} del giorno).</div>`:""}
      ${ex&&ex.stato==="approvato"?`<div class="avviso warn">⏳ Pasto approvato: entra nell'ordine della mensa la mattina del giorno. Resta <b>in attesa di conferma</b> finché il gestore non invia l'ordine aggiornato.</div>`:""}
      ${exOk&&ex.attesaConferma?`<div class="avviso warn">⏳ <b>In attesa di conferma:</b> il gestore mensa deve ancora inviare alla mensa l'ordine aggiornato di oggi.</div>`:""}
-     ${ex&&ex.stato==="rifiutato"?`<div class="avviso">i&nbsp; Questo pasto dell'ordine sbloccato non è stato approvato.</div>`:""}
+     ${ex&&ex.stato==="rifiutato"?`<div class="avviso">i&nbsp; Questo pasto non è stato approvato.${modoSblocco?" Puoi sceglierlo e inviarlo di nuovo.":""}</div>`:""}
      ${ex&&ex.stato==="decaduto"?`<div class="avviso">i&nbsp; Questo pasto non è stato approvato in tempo: è scaduto.</div>`:""}
      ${S.offline?`<div class="avviso warn">⚠ Sei offline: per prenotare o annullare serve la connessione.</div>`:""}
      ${!addetto&&st==="chiuso"&&exOk&&!inAttesa?`<div class="avviso">i&nbsp; L'ordine della settimana è già partito. Se non vieni, <b>chiedi l'annullamento</b> entro le <b>${esc(S.cfg.cutoff)}</b>: lo approva un gestore mensa e ti arriva la conferma.</div>`:""}
      ${!addetto&&st==="concluso"&&exOk?`<div class="avviso">i&nbsp; Sono passate le ${esc(S.cfg.cutoff)}: per annullare chiama un gestore mensa.</div>`:""}
-     ${!addetto&&st==="chiuso"&&!exOk&&!modoSblocco&&!exSbl?`<div class="avviso">i&nbsp; L'ordine della settimana è già partito: per questo giorno non puoi più prenotare.${sbw&&sbw.puoiRichiedere?" Se eri assente puoi chiedere lo <b>sblocco dell'ordine</b> (in fondo alla settimana).":""}</div>`:""}
+     ${!addetto&&st==="concluso"&&!exOk&&!exSbl&&g.data===oggi()?`<div class="avviso">i&nbsp; Sono passate le ${esc(S.cfg.cutoff)}: per oggi non si può più prenotare. I giorni dopo restano prenotabili.</div>`:""}
      ${!addetto&&st==="futuro"?`<div class="avviso">i&nbsp; Le prenotazioni per questa settimana non sono ancora aperte.</div>`:""}
      <div class="actions">
        ${canCancel?`<button class="btn danger" id="ann">${exBozza?"Togli":chiede?"Richiedi annullamento":"Annulla pasto"}</button>`:""}
-       ${canEdit?`<button class="btn primary" id="ok" ${sel.size?"":"disabled"}>${modoSblocco?"Salva (da inviare)":exOk?"Salva modifiche":"Prenota"}</button>`:`<button class="btn" data-close style="flex:1">Chiudi</button>`}
+       ${canEdit?`<button class="btn primary" id="ok" ${sel.size?"":"disabled"}>${modoSblocco?"Scegli questo pasto":exOk?"Salva modifiche":"Prenota"}</button>`:`<button class="btn" data-close style="flex:1">Chiudi</button>`}
      </div>`;
     if(!sh) sh=sheet(html); else { sh.root.innerHTML=html; sh.root.querySelectorAll("[data-close]").forEach(b=>b.onclick=sh.close); }
     const R=sh.root, keep=()=>$("#ospnome")?$("#ospnome").value:"", back=o=>{if($("#ospnome"))$("#ospnome").value=o};
@@ -640,7 +642,8 @@ function openDay(g, perConto){
     const b=$("#ok");b.disabled=true;b.textContent="Salvataggio…";
     const p={data:g.data,scelte:[...sel],acqua};
     if(perConto){ if(perConto.uid)p.uid=perConto.uid; if(perConto.ospite){p.ospite=true;p.nomeOspite=$("#ospnome")?$("#ospnome").value:perConto.username} } else p.conSettimana=true;
-    try{const r=await api("salvaOrdine",p);toast(r.bozza?"Salvato · ricorda di premere «Invia i pasti della settimana»":r.invariato?"Nessuna modifica":(st==="aperto"?"Prenotazione salvata ✓":"Salvato · i gestori mensa ricevono la variazione"));sh.close();await afterChange(r.settimana)}
+    try{const r=await api("salvaOrdine",p);if(r.bozza){sh.close();await afterChange(r.settimana);return dopoBozza(r.settimana)}
+      toast(r.invariato?"Nessuna modifica":(st==="aperto"?"Prenotazione salvata ✓":"Salvato · i gestori mensa ricevono la variazione"));sh.close();await afterChange(r.settimana)}
     catch(e){toast(e.message);b.disabled=false;b.textContent="Riprova"}
   }
   function confirmCancel(){
@@ -655,6 +658,13 @@ function openDay(g, perConto){
   }
   draw();
 }
+function dopoBozza(m){   // una scelta da sola non vale: va inviata al gestore
+  const n=m&&m.sblocco?m.sblocco.bozze:1;
+  const sh=sheet(`<div class="top"><div><div class="eyebrow">Manca un passaggio</div><h2>Invia per l'approvazione</h2></div><button class="btn sm x" data-close aria-label="Chiudi">✕</button></div>
+    <div>Hai scelto ${plur(n,"pasto","pasti")}. Se ti servono altri giorni sceglili prima di inviare; <b>finché non invii la prenotazione non vale</b>.</div>
+    <div class="actions"><button class="btn" data-close>Scelgo altri giorni</button><button class="btn primary" id="invora">Invia ora (${n})</button></div>`);
+  $("#invora").onclick=()=>{sh.close();inviaBozze(m.lunedi)};
+}
 const ilAlle=ts=>ts?"il "+tsIt(ts).replace(" ore "," alle "):"";
 function testoRichiestaC(g,ex){return `Ciao, ti ho inviato dalla app Mensa Omet una richiesta di annullamento per il pasto di ${GIORNI_L[pd(g.data).getDay()].toLowerCase()} ${it(g.data)}. Grazie!`}
 function bottoniCondividi(t,oggetto){const e=encodeURIComponent;
@@ -664,7 +674,7 @@ function legaCondividi(root){root.querySelectorAll("[data-copy]").forEach(b=>b.o
 function condividi(titolo,sotto,testo,oggetto){const sh=sheet(`<div class="top"><div><div class="eyebrow">Mensa</div><h2>${esc(titolo)}</h2></div><button class="btn sm x" data-close>✕</button></div>
   <div class="muted" style="font-size:13px">${sotto}</div><pre class="txt">${esc(testo)}</pre><div class="row">${bottoniCondividi(testo,oggetto)}</div>`);legaCondividi(sh.root)}
 function bannerGestore(){if(!S.me||S.me.ruolo==="utente")return"";let h="";
-  if(S.richAtt)h+=`<div class="avviso warn">⏳ ${plur(S.richAtt,"richiesta","richieste")} da gestire (annullamenti o sblocchi ordine). <button class="linkbtn" data-ban="rich">Apri Richieste</button></div>`;
+  if(S.richAtt)h+=`<div class="avviso warn">⏳ ${plur(S.richAtt,"richiesta","richieste")} da gestire (annullamenti o prenotazioni dopo la chiusura). <button class="linkbtn" data-ban="rich">Apri Richieste</button></div>`;
   if(S.daInviare.length)h+=`<div class="avviso warn">⚠ ORDINE AGGIORNATO DA INVIARE ALLA MENSA: ${S.daInviare.map(d=>GIORNI[pd(d).getDay()]+" "+it(d).slice(0,5)).join(", ")}. <button class="linkbtn" data-ban="${S.daInviare[0]}">Apri il giorno</button></div>`;
   return h}
 function bindBanner(){document.querySelectorAll("[data-ban]").forEach(b=>b.onclick=()=>{S.view="admin";if(b.dataset.ban==="rich")S.tab="rich";else{S.tab="riep";S.riepMode="giorno";S.riepDay=b.dataset.ban}render()})}
@@ -706,11 +716,11 @@ const GUIDA={
     "In alto vedi subito <b>cosa mangi oggi</b>.",
     "<b>Prossima settimana</b>: si prenota dal lunedì fino al <b>venerdì alle 17:00</b>. Tocca un giorno, scegli i piatti, <b>Prenota</b>. Fino alla chiusura puoi cambiare quanto vuoi.",
     "L'<b>acqua</b> è sempre compresa: scegli nel profilo se la vuoi naturale o gassata, la app la mette da sola.",
-    "Venerdì alle 17 l'ordine parte per la mensa. Da lì in poi puoi solo <b>chiedere l'annullamento</b> di un pasto, entro le <b>9:30 del giorno</b> (es. sei malato). Un <b>gestore mensa</b> lo approva: fino ad allora il pasto resta. Ti arriva la conferma (email, se l'hai inserita). Se nessuno risponde entro le 10:00 la richiesta scade e il pasto resta.",
+    "Venerdì alle 17 l'ordine parte per la mensa. Da lì in poi, per un pasto già prenotato, puoi solo <b>chiedere l'annullamento</b>, entro le <b>9:30 del giorno</b> (es. sei malato). Un <b>gestore mensa</b> lo approva: fino ad allora il pasto resta. Ti arriva la conferma (email, se l'hai inserita). Se nessuno risponde entro le 10:00 la richiesta scade e il pasto resta.",
     "Dopo aver chiesto l'annullamento puoi avvisare un gestore con <b>WhatsApp</b> o <b>Email</b>: il testo è già pronto. Dopo le 9:30 annulla solo un gestore: chiamalo.",
     "Se un gestore annulla il tuo pasto, nel giorno vedi <b>annullato da … il … alle …</b>.",
-    "<b>Eri assente quando si è chiuso l'ordine?</b> Se non hai nessun pasto nella settimana, in fondo alla settimana c'è <b>Richiedi sblocco ordine</b> (da sabato fino a venerdì alle 9:30). Quando un gestore sblocca, scegli i pasti e premi <b>Invia i pasti della settimana</b>: il gestore li approva e ogni giorno il tuo pasto resta <b>in attesa di conferma</b> finché l'ordine aggiornato non viene inviato alla mensa.",
-    "Nel weekend non si prenota; si può solo chiedere l'annullamento.",
+    "<b>Non hai prenotato entro venerdì alle 17?</b> Puoi farlo lo stesso, giorno per giorno, entro le <b>9:30 di quel giorno</b>: tocca il giorno, scegli e premi <b>Invia</b>. Un gestore mensa deve approvare entro le 10:00; il pasto resta <b>in attesa di conferma</b> finché l'ordine aggiornato non viene inviato alla mensa. Dopo le 9:30 quel giorno è bloccato, ma i giorni dopo restano prenotabili.",
+    "Nel weekend puoi prenotare o chiedere un annullamento, ma i gestori ricevono le email solo da lunedì.",
     "<b>La mia settimana (PDF)</b> stampa i tuoi pasti. Nel profilo puoi chiedere di riceverli anche via email alla chiusura.",
     "Nel <b>profilo</b> (👤): acqua preferita, email, PIN, allergeni da evidenziare (restano solo sul telefono)."],
   installare:["<b>Android (Chrome)</b>: apri la pagina, tocca <b>Installa</b> nel riquadro o dal menu ⋮ → <b>Installa app</b>.",
@@ -720,7 +730,7 @@ const GUIDA={
   addetti:["<b>Richieste di annullamento</b> (dopo l'invio dell'ordine): ti arriva un'email con <b>APPROVA</b> / <b>RIFIUTA</b> (un clic) e le trovi in <b>Gestione → Richieste</b>. Vale il primo gestore che risponde. Motivo del rifiuto facoltativo. Entro le 10:00, poi scadono e il pasto resta.",
     "Dopo un'approvazione o un tuo annullamento diretto la app ti dà il testo di <b>conferma</b> da mandare alla persona (WhatsApp, email…). Se ha l'email, la conferma parte anche da sola.",
     "Dopo le 9:30 solo i gestori annullano, anche per altri: ha effetto subito.",
-    "<b>Sblocco ordine</b> (Gestione → Richieste): chi non ha prenotato nulla può chiedere lo sblocco; puoi anche sbloccare direttamente una persona. Quando invia i pasti li approvi giorno per giorno (✓/✗) entro le 10:00 del giorno. Ogni mattina il pasto approvato entra nel totale come <b>variazione</b>: arriva l'email e va inviato alla mensa l'ordine aggiornato.",
+    "<b>Prenotazioni dopo la chiusura</b> (Gestione → Richieste): chi non ha prenotato entro venerdì alle 17 può farlo lo stesso, ma il pasto va approvato giorno per giorno (✓/✗) entro le 10:00 di quel giorno, altrimenti decade. Ogni mattina il pasto approvato entra nel totale come <b>variazione</b>: arriva l'email e va inviato alla mensa l'ordine aggiornato.",
     "Il testo per la mensa di un giorno variato dice sempre cosa è cambiato <b>rispetto all'ordine di venerdì</b> (le variazioni si sommano) e resta uguale anche dopo l'invio.",
     "<b>Non consumato</b>: nel foglio nominativo (Riepilogo → Giorno), dal giorno stesso in poi, segna chi ha ordinato ma non ha mangiato, con il motivo. Va nel report del mese.",
     "<b>ORDINE AGGIORNATO DA INVIARE ALLA MENSA</b>: l'avviso resta finché non invii il nuovo totale (PDF, WhatsApp, copia) o premi <b>Segna come inviato</b>. Torna se arriva un altro annullamento.",
@@ -734,7 +744,7 @@ const GUIDA={
   admin:["<b>Utenti</b>: approva le registrazioni e scegli il ruolo. Ai gestori mensa attiva le <b>notifiche</b>: sono loro a ricevere le email per la mensa.",
     "<b>Reimposta PIN</b> dà un PIN provvisorio; tutti gli accessi della persona vengono chiusi.",
     "<b>Impostazioni</b>: giorno e ora di chiusura, orario di annullamento, orario di approvazione, orario del foglio di controllo, variazioni sì/no, limiti piatti, email.",
-    "<b>Report</b>: per mese, pasti e annullamenti dopo l'invio per persona, più il foglio <b>Variazioni e approvazioni</b>. <b>Scarica Excel</b>: filtri attivi e stampa già impostata in orizzontale.",
+    "<b>Report</b>: per mese, <b>pasti presi</b>, non consumati e annullamenti per persona. <b>Scarica Excel</b>: nel foglio <b>Scheda persona</b> scegli il nome dal menu a tendina; nel <b>Dettaglio</b> il totale segue i filtri. <b>PDF per persona</b>: una sola o tutte, un foglio ciascuna, con il totale in alto e sotto tutti i giorni.",
     "Tutti i dati stanno nel Foglio Google della mensa."]
 };
 function openGuida(tab){
@@ -818,7 +828,7 @@ async function tRiepGiorno(c){
    ${r.invii.length?`<details><summary class="muted" style="cursor:pointer;font-size:13px">Invii registrati (${r.invii.length})</summary><div class="kv" style="margin-top:6px">${r.invii.map(i=>`<dt>${esc(tsIt(i.ts))}</dt><dd>${descInvio(i)}</dd>`).join("")}</div></details>`:""}
   </div>
   <div class="box"><div class="row" style="justify-content:space-between"><h3>Foglio nominativo</h3><span class="muted" style="font-size:13px">${plur(r.ok.length,"persona","persone")}</span></div>
-   ${(r.sbloccoInAttesa||[]).length?`<div class="avviso warn">🔓 Ordine sbloccato, non ancora nel totale: ${r.sbloccoInAttesa.map(o=>esc(o.username)+" ("+(o.stato==="attesa"?"da approvare in Richieste":"approvato, entra alle "+esc(S.cfg.orarioSblocchi||"07:00"))+")").join(", ")}.</div>`:""}
+   ${(r.sbloccoInAttesa||[]).length?`<div class="avviso warn">⏱ Prenotati dopo la chiusura, non ancora nel totale: ${r.sbloccoInAttesa.map(o=>esc(o.username)+" ("+(o.stato==="attesa"?"da approvare in Richieste":"approvato, entra alle "+esc(S.cfg.orarioSblocchi||"07:00"))+")").join(", ")}.</div>`:""}
    ${r.ok.length?`<div class="scroll solo-pc"><table class="nomi"><thead><tr><th>Nome</th>${CATS.map(([k])=>`<th>${SING[k]}</th>`).join("")}<th>Acqua</th><th></th></tr></thead>
    <tbody>${r.ok.map(o=>`<tr><td><b>${esc(o.username)}</b>${etichetteNomi(o)}</td>${CATS.map(([k])=>`<td>${esc(o.gruppi[k])||'<span class="muted">—</span>'}</td>`).join("")}<td>${o.acqua==="G"?"gassata":"naturale"}</td><td style="white-space:nowrap"><button class="btn sm" data-ed="${esc(o.uid)}">Modifica</button>${puoNC?` <button class="btn sm" data-nc="${esc(o.id)}">${o.nonConsumato?"✓ Consumato":"Non consumato"}</button>`:""}</td></tr>`).join("")}</tbody></table></div>
    <div class="schede solo-tel">${r.ok.map(o=>`<div class="scheda"><div class="row" style="justify-content:space-between;gap:6px"><span><b>${esc(o.username)}</b> · <span class="muted">${o.acqua==="G"?"gassata":"naturale"}</span>${etichetteNomi(o)}</span>
@@ -844,7 +854,7 @@ async function tRiepGiorno(c){
 
 /* ---- richieste di annullamento ---- */
 async function tRich(c){
-  const r=await api("richieste"); S.richAtt=r.richieste.filter(x=>x.stato==="attesa").length+(r.sblocchi||[]).filter(x=>x.stato==="richiesto"||x.stato==="inviato").length;
+  const r=await api("richieste"); S.richAtt=r.richieste.filter(x=>x.stato==="attesa").length+(r.sblocchi||[]).filter(x=>x.stato==="inviato").length;
   document.querySelectorAll('.tabs [data-t="rich"] .badge').forEach(x=>x.textContent=S.richAtt||"");
   const att=r.richieste.filter(x=>x.stato==="attesa"), alt=r.richieste.filter(x=>x.stato!=="attesa");
   const SB={approvata:'<span class="badge ok">✓ Approvata</span>',rifiutata:'<span class="badge bad">✗ Rifiutata</span>',scaduta:'<span class="badge neu">— Scaduta</span>',ritirata:'<span class="badge neu">— Ritirata</span>'};
@@ -867,7 +877,7 @@ async function tRich(c){
 /* ---- foglio nominativo: etichette e "ordinato ma non consumato" ---- */
 function etichetteNomi(o){
   return (o.inseritoDa?` <span class="badge ${o.ospite?"flag":"warn"}">${o.ospite?"⚑ ospite":"⚠ da "+esc(o.inseritoDa)}</span>`:"")+
-    (o.sblocco?` <span class="badge info">🔓 sblocco${o.attesaConferma?" · da confermare":""}</span>`:"")+
+    (o.sblocco?` <span class="badge info">⏱ dopo la chiusura${o.attesaConferma?" · da confermare":""}</span>`:"")+
     (o.nonConsumato?` <span class="badge bad">✗ non consumato${o.motivoNC?": "+esc(o.motivoNC):""}</span>`:"");
 }
 function segnaNC(o,poi){
@@ -879,36 +889,29 @@ function segnaNC(o,poi){
     <div class="actions"><button class="btn" data-close>Annulla</button><button class="btn primary" id="ncok">Segna non consumato</button></div>`);
   $("#ncok").onclick=async()=>{try{await api("segnaNonConsumato",{id:o.id,valore:true,motivo:$("#ncm").value});sh.close();toast("Segnato: non consumato");poi()}catch(e){toast(e.message)}};
 }
-/* ---- gestori: sblocchi ordine ---- */
-const SBST={richiesto:'<span class="badge warn">⏳ Chiede lo sblocco</span>',sbloccato:'<span class="badge info">🔓 Sbloccato · sta compilando</span>',inviato:'<span class="badge warn">⏳ Pasti da approvare</span>',
-  chiuso:'<span class="badge ok">✓ Gestito</span>',rifiutato:'<span class="badge bad">✗ Rifiutato</span>',scaduto:'<span class="badge neu">— Scaduto</span>'};
+/* ---- gestori: prenotazioni dopo la chiusura ---- */
+const SBST={inviato:'<span class="badge warn">⏳ Da approvare</span>',chiuso:'<span class="badge ok">✓ Gestito</span>',rifiutato:'<span class="badge bad">✗ Rifiutato</span>'};
 const OST={bozza:"in compilazione",attesa:"da approvare",approvato:"approvato",ok:"nel totale",rifiutato:"non approvato",decaduto:"scaduto"};
 function htmlSblocchi(r){
-  const l=r.sblocchi||[]; const att=l.filter(x=>["richiesto","sbloccato","inviato"].includes(x.stato)), alt=l.filter(x=>!att.includes(x));
-  return `<div class="box"><h3>Sblocco ordine${r.settimanaSblocco?" · settimana "+esc(r.settimanaSblocco.periodo):""}</h3>
-   <div class="muted" style="font-size:13px">Per chi non ha prenotato nulla prima della chiusura. I pasti approvati entrano nel totale la mattina di ogni giorno come <b>variazione</b> da inviare alla mensa; ogni giorno va approvato entro le <b>${esc(r.scadenza)}</b> di quel giorno.</div>
+  const l=(r.sblocchi||[]).filter(x=>SBST[x.stato]); const att=l.filter(x=>x.stato==="inviato"), alt=l.filter(x=>!att.includes(x));
+  return `<div class="box"><h3>Prenotazioni dopo la chiusura</h3>
+   <div class="muted" style="font-size:13px">Chi non ha prenotato entro la chiusura può farlo lo stesso, con la tua approvazione: ogni giorno va approvato entro le <b>${esc(r.scadenza)}</b> di quel giorno. I pasti approvati entrano nel totale la mattina come <b>variazione</b> da inviare alla mensa.</div>
    ${att.length?att.map(x=>`<div class="box" style="gap:8px"><div class="row" style="justify-content:space-between"><b>${esc(x.username)}</b>${SBST[x.stato]}</div>
-      <div class="muted" style="font-size:13px">Settimana ${esc(x.periodo)} · richiesta del ${esc(tsIt(x.ts))}${x.sbloccatoDa?" · sbloccato da "+esc(x.sbloccatoDa):""}${x.inviatoIl?" · pasti inviati "+esc(tsIt(x.inviatoIl)):""}</div>
-      ${x.stato==="richiesto"?`<label class="f">Motivo se rifiuti (facoltativo)<input data-smot="${x.id}" maxlength="200"></label><div class="row"><button class="btn primary" data-sbl="${x.id}">🔓 Sblocca</button><button class="btn danger" data-srf="${x.id}">✗ Rifiuta</button></div>`:""}
+      <div class="muted" style="font-size:13px">Settimana ${esc(x.periodo)} · inviati ${esc(tsIt(x.inviatoIl))}</div>
       ${x.stato==="inviato"?`<div class="scroll"><table><tbody>${x.pasti.filter(p=>p.stato==="attesa").map(p=>`<tr><td style="white-space:nowrap"><b>${GIORNI[pd(p.data).getDay()]} ${it(p.data).slice(0,5)}</b></td><td style="white-space:normal;font-size:13px">${esc(p.descr)}</td>
          <td style="white-space:nowrap"><div class="seg" data-sg="${x.id}" data-d="${p.data}"><button data-e="approva" aria-pressed="true">✓</button><button data-e="rifiuta" aria-pressed="false">✗</button></div></td></tr>`).join("")}</tbody></table></div>
          <label class="f">Motivo per i giorni rifiutati (facoltativo)<input data-smot="${x.id}" maxlength="200"></label>
          <div class="row"><button class="btn primary" data-sap="${x.id}">Conferma (✓ approvati, ✗ rifiutati)</button></div>`:""}
-      ${x.pasti.length&&x.stato!=="inviato"?`<div class="muted" style="font-size:13px">${x.pasti.map(p=>GIORNI[pd(p.data).getDay()]+" "+it(p.data).slice(0,5)+": "+OST[p.stato]).join(" · ")}</div>`:""}</div>`).join(""):'<div class="muted">Nessuna richiesta di sblocco in corso.</div>'}
-   ${r.sbloccabili&&r.sbloccabili.length?`<div class="row"><label class="f" style="flex:1;min-width:180px">Sblocca direttamente (senza richiesta)<select id="sbdir"><option value="">Scegli una persona…</option>${r.sbloccabili.map(x=>`<option value="${x.id}">${esc(x.username)}</option>`).join("")}</select></label><button class="btn" id="sbdirgo" style="align-self:flex-end">🔓 Sblocca</button></div>`:""}
-   ${alt.length?`<details><summary class="muted" style="font-size:13px">Sblocchi passati (${alt.length})</summary><div class="kv">${alt.map(x=>`<dt>${esc(x.username)} · ${esc(x.periodo)}</dt><dd>${SBST[x.stato]||esc(x.stato)} ${x.gestitoDa?"da "+esc(x.gestitoDa):""} ${x.pasti.map(p=>GIORNI[pd(p.data).getDay()]+" "+OST[p.stato]).join(", ")}</dd>`).join("")}</div></details>`:""}</div>`;
+      </div>`).join(""):'<div class="muted">Nessuna prenotazione da approvare.</div>'}
+   ${alt.length?`<details><summary class="muted" style="font-size:13px">Ultime due settimane (${alt.length})</summary><div class="kv">${alt.map(x=>`<dt>${esc(x.username)} · ${esc(x.periodo)}</dt><dd>${SBST[x.stato]||esc(x.stato)} ${x.gestitoDa?"da "+esc(x.gestitoDa):""} ${x.pasti.map(p=>GIORNI[pd(p.data).getDay()]+" "+OST[p.stato]).join(", ")}</dd>`).join("")}</div></details>`:""}</div>`;
 }
 function bindSblocchiG(c,r){
   const dopo=async(x,tit,sotto,ogg)=>{await tRich(c);aggiornaGestore();if(x&&x.condividi)condividi(tit,sotto,x.condividi,ogg)};
-  c.querySelectorAll("[data-sbl]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{const x=await api("sblocca",{id:b.dataset.sbl});toast("Ordine sbloccato");dopo(x,"Ordine sbloccato","Avvisa la persona (l'email parte da sola se l'ha inserita):","Ordine mensa sbloccato")}catch(e){toast(e.message);tRich(c)}});
-  c.querySelectorAll("[data-srf]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{const x=await api("rifiutaSblocco",{id:b.dataset.srf,motivo:(c.querySelector(`[data-smot="${b.dataset.srf}"]`)||{}).value||""});toast("Richiesta rifiutata");dopo(x,"Sblocco rifiutato","Manda la risposta (l'email parte da sola se l'ha inserita):","Sblocco ordine mensa")}catch(e){toast(e.message);tRich(c)}});
   c.querySelectorAll(".seg[data-sg] button").forEach(b=>b.onclick=()=>{b.parentElement.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b))});
   c.querySelectorAll("[data-sap]").forEach(b=>b.onclick=async()=>{b.disabled=true;const id=b.dataset.sap,esiti={};
     c.querySelectorAll(`.seg[data-sg="${id}"]`).forEach(g=>{const on=g.querySelector('[aria-pressed="true"]');esiti[g.dataset.d]=on?on.dataset.e:"approva"});
     try{const x=await api("approvaSblocco",{id,esiti,motivo:(c.querySelector(`[data-smot="${id}"]`)||{}).value||""});toast(`Approvati ${x.approvati.length}, rifiutati ${x.rifiutati.length}`);
-      dopo(x,"Pasti gestiti","I pasti approvati entrano nel totale la mattina del giorno: ricordati di inviare alla mensa l'ordine aggiornato ogni giorno. Manda la risposta (l'email parte da sola se l'ha inserita):","Pasti ordine sbloccato")}catch(e){toast(e.message);tRich(c)}});
-  if($("#sbdirgo"))$("#sbdirgo").onclick=async()=>{const uid=$("#sbdir").value;if(!uid){toast("Scegli una persona");return}
-    try{const x=await api("sblocca",{uid,lunedi:r.settimanaSblocco&&r.settimanaSblocco.lunedi});toast("Ordine sbloccato");dopo(x,"Ordine sbloccato","Avvisa la persona (l'email parte da sola se l'ha inserita):","Ordine mensa sbloccato")}catch(e){toast(e.message)}};
+      dopo(x,"Pasti gestiti","I pasti approvati entrano nel totale la mattina del giorno: ricordati di inviare alla mensa l'ordine aggiornato ogni giorno. Manda la risposta (l'email parte da sola se l'ha inserita):","Pasti prenotati dopo la chiusura")}catch(e){toast(e.message);tRich(c)}});
 }
 async function copia(t){
   try{ if(navigator.clipboard&&window.isSecureContext){ await navigator.clipboard.writeText(t); return true; } }catch(e){}
@@ -1062,7 +1065,7 @@ async function tImp(c){
      <label class="f">Dopo la chiusura: richiesta di annullamento entro le (giorno stesso; dopo solo i gestori)<input type="time" id="ic" value="${esc(C.cutoff)}"></label>
      <label class="f">I gestori approvano le richieste entro le (poi scadono e il pasto resta)<input type="time" id="iapf" value="${esc(C.approvazioniFino||"10:00")}"></label>
      <label class="f">Foglio di controllo consegna (email a gestori e amministrazione) alle<input type="time" id="ictl" value="${esc(C.orarioControllo||"11:00")}"></label>
-     <label class="f">Ordini sbloccati: il pasto approvato entra nel totale (variazione) la mattina alle<input type="time" id="isbo" value="${esc(C.orarioSblocchi||"07:00")}"></label></div>
+     <label class="f">Prenotazioni dopo la chiusura: il pasto approvato entra nel totale (variazione) la mattina alle<input type="time" id="isbo" value="${esc(C.orarioSblocchi||"07:00")}"></label></div>
    <label class="chk"><input type="checkbox" id="ivar" ${C.variazioni?"checked":""}> Dopo la chiusura permetti anche di <b>cambiare i piatti</b> (non solo annullare), entro lo stesso orario</label>
    <div class="eyebrow">Piatti massimi per persona</div>
    <div class="row">${CATS.map(([k,lab])=>`<label class="f">${lab}<input type="number" min="0" max="5" data-l="${k}" value="${L[k]}" style="width:90px"></label>`).join("")}<label class="f">Minimo piatti<input type="number" min="1" max="5" id="imin" value="${C.minPiatti}" style="width:90px"></label></div>
@@ -1105,10 +1108,12 @@ function loadExcel(){ if(excelLib)return excelLib; excelLib=new Promise((ok,ko)=
 async function runRep(mese){
   const ro=$("#ro");ro.innerHTML='<div class="muted">Calcolo…</div>';
   try{const R=await api("report",{mese});
-    ro.innerHTML=R.righe.length?`<div class="tiles"><div class="tile"><div class="eyebrow">Pasti ordinati</div><div class="big">${R.totali.pasti}</div><div class="muted" style="font-size:12px">${Object.entries(R.totali.perTipo||{}).map(([t,v])=>esc(t.toLowerCase())+" "+v.pasti).join(" · ")}</div></div><div class="tile ${R.totali.nonConsumati?"bad":""}"><div class="eyebrow">Ordinati ma non consumati</div><div class="big">${R.totali.nonConsumati||0}</div></div><div class="tile warn"><div class="eyebrow">Annullati dopo l'invio</div><div class="big">${R.totali.annullati}</div></div><div class="tile"><div class="eyebrow">Variazioni dopo l'invio</div><div class="big">${R.totali.variazioni}</div></div><div class="tile"><div class="eyebrow">Richieste di annullamento</div><div class="big">${R.totali.richieste||0}</div><div class="muted" style="font-size:12px">✓ ${R.totali.rich_approvata||0} · ✗ ${R.totali.rich_rifiutata||0} · scadute ${R.totali.rich_scaduta||0}</div></div></div>
-     <div class="row"><button class="btn primary" id="rx">⬇ Scarica Excel</button><span class="muted" style="font-size:13px">Quattro fogli (per persona, dettaglio, per giorno, variazioni e approvazioni) con filtri e stampa già impostata in orizzontale.</span></div>
+    ro.innerHTML=R.righe.length?`<div class="tiles t3"><div class="tile"><div class="eyebrow">Pasti presi</div><div class="big">${R.totali.presi}</div><div class="muted" style="font-size:12px">ordinati, non annullati e consumati</div></div><div class="tile"><div class="eyebrow">Pasti ordinati</div><div class="big">${R.totali.pasti}</div><div class="muted" style="font-size:12px">${Object.entries(R.totali.perTipo||{}).map(([t,v])=>esc(t.toLowerCase())+" "+v.pasti).join(" · ")}</div></div><div class="tile ${R.totali.nonConsumati?"bad":""}"><div class="eyebrow">Ordinati ma non consumati</div><div class="big">${R.totali.nonConsumati||0}</div></div><div class="tile warn"><div class="eyebrow">Annullati dopo l'invio</div><div class="big">${R.totali.annullati}</div></div><div class="tile"><div class="eyebrow">Variazioni dopo l'invio</div><div class="big">${R.totali.variazioni}</div></div><div class="tile"><div class="eyebrow">Richieste di annullo</div><div class="big">${R.totali.richieste||0}</div><div class="muted" style="font-size:12px">✓ ${R.totali.rich_approvata||0} · ✗ ${R.totali.rich_rifiutata||0} · scadute ${R.totali.rich_scaduta||0}</div></div></div>
+     <div class="row"><button class="btn primary" id="rx">⬇ Scarica Excel</button><span class="muted" style="font-size:13px">Nel foglio <b>Scheda persona</b> scegli il nome dal menu a tendina.</span></div>
+     <div class="row"><label class="f" style="flex:1;min-width:180px;max-width:320px">Foglio per persona<select id="rpp"><option value="">Tutte le persone (${R.righe.length} fogli)</option>${R.righe.map(r=>`<option value="${esc(r.uid)}">${esc(r.username)} · ${plur(r.presi,"pasto preso","pasti presi")}</option>`).join("")}</select></label><button class="btn primary" id="rpdf" style="align-self:end">⎙ PDF per persona</button></div>
      <div class="muted" style="font-size:13px">Per persona: prima i dipendenti, poi gli interinali. Contano solo gli annullamenti fatti <b>dopo l'invio dell'ordine</b> alla mensa.</div>
-     <div class="scroll"><table><thead><tr><th>Tipo</th><th>Utente</th><th>Pasti</th><th>Non consumati</th><th>Annullati</th><th>Variazioni</th><th class="hide-sm">Inseriti da gestori</th></tr></thead><tbody>${R.righe.map(r=>`<tr><td>${esc(r.tipo||"")}</td><td>${esc(r.username)}${r.ospite?' <span class="badge flag">⚑ ospite</span>':""}</td><td>${r.pasti}</td><td>${r.nonConsumati?`<b>${r.nonConsumati}</b>`:""}</td><td>${r.annullati?`<b>${r.annullati}</b>`:""}</td><td>${r.variazioni||""}</td><td class="hide-sm">${r.perConto||""}</td></tr>`).join("")}</tbody></table></div>`:'<div class="muted">Nessun ordine in questo mese.</div>';
+     <div class="scroll"><table><thead><tr><th>Tipo</th><th>Utente</th><th>Pasti presi</th><th>Ordinati</th><th>Non consumati</th><th>Annullati</th><th>Variazioni</th><th class="hide-sm">Inseriti da gestori</th></tr></thead><tbody>${R.righe.map(r=>`<tr><td>${esc(r.tipo||"")}</td><td>${esc(r.username)}${r.ospite?' <span class="badge flag">⚑ ospite</span>':""}</td><td><b>${r.presi}</b></td><td>${r.pasti}</td><td>${r.nonConsumati?`<b>${r.nonConsumati}</b>`:""}</td><td>${r.annullati?`<b>${r.annullati}</b>`:""}</td><td>${r.variazioni||""}</td><td class="hide-sm">${r.perConto||""}</td></tr>`).join("")}</tbody></table></div>`:'<div class="muted">Nessun ordine in questo mese.</div>';
+    if($("#rpdf"))$("#rpdf").onclick=async()=>{const b=$("#rpdf");b.disabled=true;await pdfDoc({mese,uid:$("#rpp").value});b.disabled=false};
     if($("#rx"))$("#rx").onclick=async()=>{const b=$("#rx");b.disabled=true;b.textContent="Preparo il file…";
       try{const X=await loadExcel();const wb=MensaExcel.costruisci(X,R,S.me.username);const buf=await wb.xlsx.writeBuffer();
         const bl=new Blob([buf],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});const a=document.createElement("a");a.href=URL.createObjectURL(bl);a.download=MensaExcel.nomeFile(R);document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);toast("Excel scaricato ✓")}

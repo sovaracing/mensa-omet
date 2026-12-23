@@ -8,14 +8,15 @@
    - La settimana S (lun–ven) si prenota dal lunedì della settimana prima fino al venerdì prima alle 17:00.
    - Alla chiusura: email agli addetti con l'ordine della settimana per il fornitore (PDF + testo WhatsApp)
      e a ogni utente che lo chiede il riepilogo dei suoi pasti.
-   - Dopo la chiusura: si può solo annullare entro le 09:30 del giorno stesso (variazioni dei piatti disattivabili).
+   - Dopo la chiusura: chi non ha prenotato un giorno può ancora farlo entro le 09:30 di quel giorno, ma il pasto va approvato da un gestore
+     (entro le 10:00). Chi ha già prenotato può solo chiedere l'annullamento entro le 09:30 (variazioni dei piatti disattivabili).
      Ogni annullamento genera, entro 5 minuti, l'email "VARIAZIONE MENSA" con il totale aggiornato del giorno.
    - Nessuna email il sabato e la domenica: partono il lunedì mattina. */
 var MensaCore = (function () {
   "use strict";
 
-  var VERSIONE = "v0.6";
-  var DATA_VERSIONE = "26/11/2026";
+  var VERSIONE = "v0.7";
+  var DATA_VERSIONE = "23/12/2026";
 
   /* ---------- schema delle tabelle (anche intestazioni del Foglio) ----------
      Le colonne nuove si aggiungono SOLO in fondo: il Foglio legge per posizione. */
@@ -58,7 +59,7 @@ var MensaCore = (function () {
     approvazione: true,
     approvazioniFino: "10:00",  // i gestori approvano le richieste di annullamento entro quest'ora del giorno; poi scadono (il pasto resta)
     orarioControllo: "11:00",   // foglio di controllo consegna ai gestori e all'amministrazione
-    orarioSblocchi: "07:00",    // pasti da ordine sbloccato: la variazione del giorno parte la mattina stessa da quest'ora
+    orarioSblocchi: "07:00",    // pasti prenotati dopo la chiusura e approvati: la variazione del giorno parte la mattina stessa da quest'ora
     emailExtra: "",             // altre caselle per le email ai gestori mensa (separate da virgola)
     emailAmministrazione: "",   // report mensile, primo giorno lavorativo del mese
     mailWeekend: false,         // email anche sabato e domenica
@@ -334,15 +335,14 @@ var MensaCore = (function () {
       if (perConto) serve(u, "addetto");
       var st = statoGiorno(day, c), dopo = st === "chiuso" || st === "concluso";
       var id0 = day + "_" + (p.uid || u.id), ex0 = S.rows("ordini").filter(function (o) { return o.id === id0; })[0];
-      var sb = !perConto && st === "chiuso" ? sbloccoDi(u.id, lunedi(day)) : null, bozza = false;
-      if (sb && sb.stato === "inviato" && !isAddetto(u)) throw err("chiuso", "Hai già inviato i pasti: attendi l'approvazione di un gestore mensa.");
-      if (sb && sb.stato === "sbloccato" && (!ex0 || ex0.stato === "bozza" || ex0.stato === "decaduto" || ex0.stato === "rifiutato")) bozza = true;   // ordine sbloccato: si compila e poi si invia
+      // dopo la chiusura chi non ha un pasto in quel giorno lo prenota lo stesso: si compila, si invia e un gestore approva
+      var bozza = !perConto && !isAddetto(u) && st === "chiuso" && (!ex0 || ex0.stato !== "ok");
+      if (bozza && ex0 && (ex0.stato === "attesa" || ex0.stato === "approvato")) throw err("chiuso", ex0.stato === "attesa" ? "Hai già inviato questo pasto: attendi l'approvazione di un gestore mensa." : "Questo pasto è già stato approvato: per cambiarlo chiama un gestore mensa.");
       if (!isAddetto(u) && !bozza) {
         if (st === "futuro") throw err("chiuso", "Le prenotazioni per la settimana del " + it(lunedi(day)) + " si aprono " + giornoL(apertura(lunedi(day), c).date) + " " + it(apertura(lunedi(day), c).date) + ".");
         if (st === "concluso") throw err("chiuso", "Per " + giornoL(day) + " " + it(day) + " non si può più modificare.");
         if (st === "chiuso") {
           if (!c.variazioni) throw err("chiuso", "L'ordine della settimana è già stato inviato: ora puoi solo annullare il pasto entro le " + c.cutoff + " del giorno.");
-          if (!ex0 || ex0.stato !== "ok") throw err("chiuso", "L'ordine della settimana è già stato inviato: non si possono aggiungere pasti.");
         }
       }
       var dest;
@@ -378,102 +378,47 @@ var MensaCore = (function () {
       return { ordine: pubOrd(row), settimana: sett() };
     }
 
-    /* ---------- sblocco ordine: chi non ha prenotato nulla prima della chiusura ----------
-       richiesta (da sabato a venerdì entro il cutoff) → un gestore sblocca → l'utente compila e invia i pasti (in attesa)
+    /* ---------- prenotazioni dopo la chiusura (v0.7) ----------
+       L'ordine non si blocca più: chi non ha un pasto in un giorno lo sceglie (bozza) e preme "Invia"
        → un gestore approva per giorno (entro approvazioniFino del giorno, poi decadono)
        → ogni mattina (orarioSblocchi) il pasto del giorno entra nel totale come VARIAZIONE da inviare alla mensa
-       → per l'utente resta "in attesa di conferma" finché quel giorno non viene inviato alla mensa */
-    var SB_ATTIVI = ["richiesto", "sbloccato", "inviato"];
-    function sbloccoDi(uid, lun) { return S.rows("sblocchi").filter(function (x) { return x.uid === uid && x.lunedi === lun && SB_ATTIVI.indexOf(x.stato) >= 0; })[0] || null; }
+       → per l'utente resta "in attesa di conferma" finché quel giorno non viene inviato alla mensa.
+       Limite del giorno stesso: si prenota entro il cutoff (09:30), poi il giorno è bloccato; i giorni dopo restano prenotabili.
+       La tabella si chiama ancora "sblocchi" (una riga per invio): i dati fino alla v0.6 restano leggibili. */
+    function sbloccoDi(uid, lun) { return S.rows("sblocchi").filter(function (x) { return x.uid === uid && x.lunedi === lun && x.stato === "inviato"; })[0] || null; }
     function fineSblocco(lun, c) { var g = giorniSettimana(lun); return { date: g[g.length - 1] || addDays(lun, 4), time: (c || cfg()).cutoff }; }
-    function settimanaSbloccabile(c) {
-      var n = now(), l0 = lunedi(n.date);
-      return [l0, addDays(l0, 7)].filter(function (l) { return giorniSettimana(l).length && passato(n, chiusuraSett(l, c)) && !passato(n, fineSblocco(l, c)); })[0] || "";
-    }
-    function senzaPasti(uid, lun) { return !S.rows("ordini").some(function (o) { return o.uid === uid && lunedi(o.data) === lun && ["ok", "attesa", "approvato"].indexOf(o.stato) >= 0; }); }
-    function pubSb(x) { return x ? { id: x.id, lunedi: x.lunedi, uid: x.uid, username: x.username, ts: x.ts, stato: x.stato, sbloccatoDa: x.sbloccatoDa || "", inviatoIl: x.inviatoIl || "", gestitoDa: x.gestitoDa || "", gestitoIl: x.gestitoIl || "", motivo: x.motivo || "" } : null; }
+    function dopoChiusura(lun, c) { var n = now(); return giorniSettimana(lun).length > 0 && passato(n, chiusuraSett(lun, c)) && !passato(n, fineSblocco(lun, c)); }
+    function pubSb(x) { return x ? { id: x.id, lunedi: x.lunedi, uid: x.uid, username: x.username, ts: x.ts, stato: x.stato, inviatoIl: x.inviatoIl || "", gestitoDa: x.gestitoDa || "", gestitoIl: x.gestitoIl || "", motivo: x.motivo || "" } : null; }
     function infoSblocco(u, lun, c) {
       c = c || cfg();
-      var ult = S.rows("sblocchi").filter(function (x) { return x.uid === u.id && x.lunedi === lun; }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; })[0];
-      var puo = lun === settimanaSbloccabile(c) && senzaPasti(u.id, lun) && !sbloccoDi(u.id, lun);
-      var bozze = S.rows("ordini").filter(function (o) { return o.uid === u.id && lunedi(o.data) === lun && o.stato === "bozza"; }).length;
-      return { puoiRichiedere: puo, ultimo: pubSb(ult), bozze: bozze, scade: it(fineSblocco(lun, c).date) + " alle " + c.cutoff, approvaEntro: c.approvazioniFino };
+      var conta = function (st) { return S.rows("ordini").filter(function (o) { return o.uid === u.id && lunedi(o.data) === lun && o.stato === st; }).length; };
+      return { attivo: dopoChiusura(lun, c) && !isAddetto(u), bozze: conta("bozza"), inAttesa: conta("attesa"), approvaEntro: c.approvazioniFino, cutoff: c.cutoff };
     }
+    function pastiInAttesa(uid, lun) { return S.rows("ordini").filter(function (o) { return o.uid === uid && lunedi(o.data) === lun && o.stato === "attesa"; }).sort(function (a, b) { return a.data < b.data ? -1 : 1; }); }
     function avvisaSblocco(x) {
-      var c = cfg(), ogg, txt;
-      if (x.stato === "inviato") {
-        var l = S.rows("ordini").filter(function (o) { return o.uid === x.uid && lunedi(o.data) === x.lunedi && o.stato === "attesa"; }).sort(function (a, b) { return a.data < b.data ? -1 : 1; });
-        ogg = "Mensa – pasti da APPROVARE (ordine sbloccato): " + x.username + ", settimana " + periodo(x.lunedi);
-        txt = x.username + " ha inviato i pasti della settimana " + periodo(x.lunedi) + ":\n" + l.map(function (o) { return "  " + giornoL(o.data) + " " + it(o.data).slice(0, 5) + ": " + descr(Object.assign({}, o, { stato: "ok" }), piattiDel(o.data)); }).join("\n") +
+      var c = cfg(), l = pastiInAttesa(x.uid, x.lunedi);
+      manda(emailAddetti(), "Mensa – pasti da APPROVARE (prenotati dopo la chiusura): " + x.username + ", settimana " + periodo(x.lunedi),
+        x.username + " ha prenotato dopo la chiusura dell'ordine, settimana " + periodo(x.lunedi) + ":\n" + l.map(function (o) { return "  " + giornoL(o.data) + " " + it(o.data).slice(0, 5) + ": " + descr(Object.assign({}, o, { stato: "ok" }), piattiDel(o.data)); }).join("\n") +
           "\n\nApprova o rifiuta dalla app: Gestione → Richieste. Ogni giorno va approvato entro le " + c.approvazioniFino + " di quel giorno, altrimenti decade.\n" +
-          "I pasti approvati entrano nel totale la mattina del giorno stesso come VARIAZIONE da inviare alla mensa.\n" + (env.appUrl || "");
-      } else {
-        ogg = "Mensa – richiesta di SBLOCCO ordine: " + x.username + ", settimana " + periodo(x.lunedi);
-        txt = x.username + " non ha prenotato nessun pasto per la settimana " + periodo(x.lunedi) + " e chiede lo sblocco dell'ordine.\nSblocca o rifiuta dalla app: Gestione → Richieste.\n" + (env.appUrl || "");
-      }
-      manda(emailAddetti(), ogg, txt, null, "sblocco");
+          "I pasti approvati entrano nel totale la mattina del giorno stesso come VARIAZIONE da inviare alla mensa.\n" + (env.appUrl || ""), null, "sblocco");
       S.update("sblocchi", "id", x.id, { notificata: true });
-    }
-    function richiediSblocco(u, p) {
-      var c = cfg(), lun = p.lunedi, n = now();
-      if (lun !== settimanaSbloccabile(c)) throw err("chiuso", "Lo sblocco si può chiedere solo dopo la chiusura dell'ordine e fino a venerdì alle " + c.cutoff + ".");
-      if (!senzaPasti(u.id, lun)) throw err("dati", "Hai già dei pasti in questa settimana: lo sblocco serve solo a chi non ha prenotato nulla.");
-      if (sbloccoDi(u.id, lun)) return { settimana: settimana(u, { lunedi: lun }) };
-      var x = { id: "S" + env.uuid().replace(/-/g, "").slice(0, 10), lunedi: lun, uid: u.id, username: u.username, ts: n.ts, stato: "richiesto", sbloccatoDa: "", sbloccatoIl: "", inviatoIl: "", gestitoDa: "", gestitoIl: "", motivo: "", notificata: false };
-      S.insert("sblocchi", x);
-      if (c.mailWeekend || !weekend(n.date)) avvisaSblocco(x);
-      return { settimana: settimana(u, { lunedi: lun }), condividi: "Ciao, ti ho inviato dalla app Mensa Omet una richiesta di sblocco dell'ordine per la settimana " + periodo(lun) + ". Grazie!" };
-    }
-    function sblocca(u, p) {
-      serve(u, "addetto");
-      var c = cfg(), n = now(), x;
-      if (p.id) {
-        x = S.rows("sblocchi").filter(function (y) { return y.id === p.id; })[0];
-        if (!x) throw err("dati", "Richiesta non trovata.");
-        if (x.stato !== "richiesto") throw err("gestita", "Richiesta già gestita (" + x.stato + (x.sbloccatoDa ? " da " + x.sbloccatoDa : "") + ").");
-        if (passato(n, fineSblocco(x.lunedi, c))) throw err("gestita", "La settimana è ormai finita.");
-        S.update("sblocchi", "id", x.id, { stato: "sbloccato", sbloccatoDa: u.username, sbloccatoIl: n.ts });
-      } else {
-        var lun = p.lunedi || settimanaSbloccabile(c), dest = S.rows("utenti").filter(function (y) { return y.id === p.uid && y.stato === "attivo"; })[0];
-        if (!dest) throw err("dati", "Utente non trovato.");
-        if (!lun || passato(n, fineSblocco(lun, c))) throw err("chiuso", "Non c'è una settimana da sbloccare.");
-        if (!senzaPasti(dest.id, lun)) throw err("dati", dest.username + " ha già dei pasti in questa settimana.");
-        x = sbloccoDi(dest.id, lun);
-        if (x && x.stato !== "richiesto") throw err("gestita", "Ordine già sbloccato.");
-        if (x) S.update("sblocchi", "id", x.id, { stato: "sbloccato", sbloccatoDa: u.username, sbloccatoIl: n.ts });
-        else { x = { id: "S" + env.uuid().replace(/-/g, "").slice(0, 10), lunedi: lun, uid: dest.id, username: dest.username, ts: n.ts, stato: "sbloccato", sbloccatoDa: u.username, sbloccatoIl: n.ts, inviatoIl: "", gestitoDa: "", gestitoIl: "", motivo: "", notificata: true }; S.insert("sblocchi", x); }
-      }
-      var e = emailUtente(x.uid);
-      var testo = "Ciao " + x.username + ", ti ho sbloccato l'ordine della mensa per la settimana " + periodo(x.lunedi) + ". Entra nella app, scegli i pasti e premi \"Invia i pasti della settimana\": poi un gestore li approva.";
-      if (e) manda(e, "Mensa – ordine sbloccato per la settimana " + periodo(x.lunedi), testo + "\n" + (env.appUrl || ""), null, "conferma");
-      return { ok: true, condividi: testo, sblocco: pubSb(S.rows("sblocchi").filter(function (y) { return y.id === x.id; })[0]) };
-    }
-    function rifiutaSblocco(u, p) {
-      serve(u, "addetto");
-      var x = S.rows("sblocchi").filter(function (y) { return y.id === p.id; })[0], n = now();
-      if (!x || x.stato !== "richiesto") throw err("gestita", "Richiesta non più in attesa.");
-      S.update("sblocchi", "id", x.id, { stato: "rifiutato", gestitoDa: u.username, gestitoIl: n.ts, motivo: String(p.motivo || "").slice(0, 200) });
-      var testo = "Ciao " + x.username + ", la richiesta di sblocco dell'ordine per la settimana " + periodo(x.lunedi) + " non è stata accettata da " + u.username + (p.motivo ? ": " + p.motivo : "") + ".";
-      var e = emailUtente(x.uid); if (e) manda(e, "Mensa – sblocco ordine non accettato", testo, null, "conferma");
-      return { ok: true, condividi: testo };
     }
     function inviaSblocco(u, p) {
       var lun = p.lunedi, x = sbloccoDi(u.id, lun), n = now(), c = cfg();
-      if (!x || x.stato !== "sbloccato") throw err("dati", "L'ordine di questa settimana non è sbloccato.");
       var bz = S.rows("ordini").filter(function (o) { return o.uid === u.id && lunedi(o.data) === lun && o.stato === "bozza"; });
       bz.forEach(function (o) { if (passato(n, scadenzaApprov(o.data, c))) S.update("ordini", "id", o.id, { stato: "decaduto", modificato: n.ts }); });
       bz = bz.filter(function (o) { return !passato(n, scadenzaApprov(o.data, c)); });
       if (!bz.length) throw err("dati", "Scegli almeno un pasto prima di inviare.");
       bz.forEach(function (o) { S.update("ordini", "id", o.id, { stato: "attesa", modificato: n.ts }); });
-      S.update("sblocchi", "id", x.id, { stato: "inviato", inviatoIl: n.ts, notificata: false });
-      x = S.rows("sblocchi").filter(function (y) { return y.id === x.id; })[0];
+      if (x) S.update("sblocchi", "id", x.id, { inviatoIl: n.ts, notificata: false });   // altri giorni aggiunti a un invio non ancora gestito
+      else { x = { id: "S" + env.uuid().replace(/-/g, "").slice(0, 10), lunedi: lun, uid: u.id, username: u.username, ts: n.ts, stato: "inviato", sbloccatoDa: "", sbloccatoIl: "", inviatoIl: n.ts, gestitoDa: "", gestitoIl: "", motivo: "", notificata: false }; S.insert("sblocchi", x); }
       if (c.mailWeekend || !weekend(n.date)) avvisaSblocco(x);
-      return { settimana: settimana(u, { lunedi: lun }), condividi: "Ciao, ho inviato dalla app Mensa Omet i miei pasti della settimana " + periodo(lun) + " (ordine sbloccato): mi servirebbe la tua approvazione. Grazie!" };
+      return { settimana: settimana(u, { lunedi: lun }), condividi: "Ciao, ho prenotato dalla app Mensa Omet dopo la chiusura dell'ordine (settimana " + periodo(lun) + "): mi servirebbe la tua approvazione. Grazie!" };
     }
     function attivaSblocco(o, chi) {   // il pasto approvato entra nel totale del giorno come variazione
       var n = now();
       S.update("ordini", "id", o.id, { stato: "ok", modificato: n.ts, tardivo: true });
-      registra_(o.data, { id: o.uid, username: o.username }, "prenota", "nessun pasto", descr(Object.assign({}, o, { stato: "ok" }), piattiDel(o.data)) + " (ordine sbloccato)", true, chi, true);
+      registra_(o.data, { id: o.uid, username: o.username }, "prenota", "nessun pasto", descr(Object.assign({}, o, { stato: "ok" }), piattiDel(o.data)) + " (prenotato dopo la chiusura)", true, chi, true);
     }
     function approvaSblocco(u, p) {
       serve(u, "addetto");
@@ -495,7 +440,7 @@ var MensaCore = (function () {
       if (!resta) S.update("sblocchi", "id", x.id, { stato: "chiuso", gestitoDa: u.username, gestitoIl: n.ts, motivo: String(p.motivo || "").slice(0, 200) });
       var testo = "Ciao " + x.username + ", " + (ok.length ? "ho approvato i tuoi pasti di " + ok.join(", ") + ". Diventano definitivi quando l'ordine del giorno viene inviato alla mensa." : "") +
         (no.length ? (ok.length ? " " : "") + "Non approvati: " + no.join(", ") + (p.motivo ? " (" + p.motivo + ")" : "") + "." : "") + (dec.length ? " Scaduti: " + dec.join(", ") + "." : "");
-      var e = emailUtente(x.uid); if (e && (ok.length || no.length)) manda(e, "Mensa – pasti dell'ordine sbloccato: esito", testo + "\n" + (env.appUrl || ""), null, "conferma");
+      var e = emailUtente(x.uid); if (e && (ok.length || no.length)) manda(e, "Mensa – pasti prenotati dopo la chiusura: esito", testo + "\n" + (env.appUrl || ""), null, "conferma");
       return { ok: true, approvati: ok, rifiutati: no, scaduti: dec, condividi: testo };
     }
     function segnaNonConsumato(u, p) {
@@ -611,17 +556,15 @@ var MensaCore = (function () {
       serve(u, "addetto");
       var oggi = now().date, l = S.rows("richieste").filter(function (r) { return r.stato === "attesa" || r.data >= addDays(oggi, -7); })
         .sort(function (a, b) { return (a.stato === "attesa" ? 0 : 1) - (b.stato === "attesa" ? 0 : 1) || (a.ts < b.ts ? 1 : -1); });
-      var c = cfg(), lunS = settimanaSbloccabile(c);
-      var sb = S.rows("sblocchi").filter(function (x) { return SB_ATTIVI.indexOf(x.stato) >= 0 || x.ts.slice(0, 10) >= addDays(oggi, -14); })
+      var c = cfg();
+      var sb = S.rows("sblocchi").filter(function (x) { return x.stato === "inviato" || x.ts.slice(0, 10) >= addDays(oggi, -14); })
         .sort(function (a, b) { return (x0(a) - x0(b)) || (a.ts < b.ts ? 1 : -1); }).map(function (x) {
           return Object.assign(pubSb(x), { periodo: periodo(x.lunedi), pasti: S.rows("ordini").filter(function (o) { return o.uid === x.uid && lunedi(o.data) === x.lunedi && o.sblocco; })
             .sort(function (a, b) { return a.data < b.data ? -1 : 1; }).map(function (o) { return { data: o.data, stato: o.stato, descr: descr(Object.assign({}, o, { stato: "ok" }), piattiDel(o.data)) }; }) }); });
-      function x0(x) { return { richiesto: 0, inviato: 0, sbloccato: 1 }[x.stato] != null ? { richiesto: 0, inviato: 0, sbloccato: 1 }[x.stato] : 2; }
-      var sbloccabili = lunS ? S.rows("utenti").filter(function (x) { return x.stato === "attivo" && senzaPasti(x.id, lunS) && !sbloccoDi(x.id, lunS); })
-        .map(function (x) { return { id: x.id, username: x.username }; }).sort(function (a, b) { return a.username.localeCompare(b.username); }) : [];
-      return { richieste: l.map(pubRich), scadenza: c.approvazioniFino, sblocchi: sb, settimanaSblocco: lunS ? { lunedi: lunS, periodo: periodo(lunS) } : null, sbloccabili: sbloccabili };
+      function x0(x) { return x.stato === "inviato" ? 0 : 1; }
+      return { richieste: l.map(pubRich), scadenza: c.approvazioniFino, sblocchi: sb };
     }
-    function inAttesaGestori() { return S.rows("richieste").filter(function (x) { return x.stato === "attesa"; }).length + S.rows("sblocchi").filter(function (x) { return x.stato === "richiesto" || x.stato === "inviato"; }).length; }
+    function inAttesaGestori() { return S.rows("richieste").filter(function (x) { return x.stato === "attesa"; }).length + S.rows("sblocchi").filter(function (x) { return x.stato === "inviato"; }).length; }
     // link dall'email: pagina di conferma (un clic per aprire, un clic per confermare: i controlli antivirus che aprono i link non approvano nulla)
     function chiDaLink(r, q) {
       if (q.g) {
@@ -685,7 +628,7 @@ var MensaCore = (function () {
           chi: r.stato === "scaduta" ? "sistema" : r.gestitoDa, det: r.username + (r.motivo ? " – " + r.motivo : "") });
       });
       S.rows("registro").filter(function (r) { return r.data === day && r.dopoChiusura && r.dopo.indexOf("richiesta approvata") < 0; }).forEach(function (r) {
-        ev.push({ ts: r.ts, cosa: { annulla: "Annullato", modifica: "Modificato", prenota: "Pasto aggiunto", ripristina: "Pasto aggiunto" }[r.azione] + (/ordine sbloccato/.test(r.dopo) ? " (ordine sbloccato)" : r.da !== r.username ? " da gestore" : ""), chi: r.da, det: r.username + ": " + r.prima + " → " + r.dopo });
+        ev.push({ ts: r.ts, cosa: { annulla: "Annullato", modifica: "Modificato", prenota: "Pasto aggiunto", ripristina: "Pasto aggiunto" }[r.azione] + (/ordine sbloccato|dopo la chiusura/.test(r.dopo) ? " (prenotato dopo la chiusura)" : r.da !== r.username ? " da gestore" : ""), chi: r.da, det: r.username + ": " + r.prima + " → " + r.dopo });
       });
       S.rows("invii").filter(function (i) { return i.data === day; }).forEach(function (i) {
         ev.push({ ts: i.ts, cosa: MODI_INVIO.test(i.modo || "") ? "Inviato alla mensa (" + i.modo.replace("segnato", "segnato a mano") + ")" : "Email ai gestori (" + i.modo + ")", chi: i.da, det: i.pasti + (i.pasti === 1 ? " pasto" : " pasti") });
@@ -695,7 +638,7 @@ var MensaCore = (function () {
       });
       var SBL = { bozza: "in compilazione", attesa: "inviato, in attesa di approvazione", approvato: "approvato (entra nel totale la mattina)", rifiutato: "non approvato", decaduto: "scaduto senza approvazione" };
       S.rows("ordini").filter(function (o) { return o.data === day && o.sblocco && SBL[o.stato]; }).forEach(function (o) {
-        ev.push({ ts: o.modificato, cosa: "Pasto da ordine sbloccato: " + SBL[o.stato], chi: o.username, det: descr(Object.assign({}, o, { stato: "ok" }), piattiDel(day)) }); });
+        ev.push({ ts: o.modificato, cosa: "Prenotato dopo la chiusura: " + SBL[o.stato], chi: o.username, det: descr(Object.assign({}, o, { stato: "ok" }), piattiDel(day)) }); });
       S.rows("ordini").filter(function (o) { return o.data === day && o.stato === "ok" && o.nonConsumato; }).forEach(function (o) {
         ev.push({ ts: o.ncIl || o.modificato, cosa: "Ordinato ma NON consumato", chi: o.ncDa || "", det: o.username + (o.motivoNC ? " – " + o.motivoNC : "") }); });
       return ev.sort(function (a, b) { return a.ts < b.ts ? -1 : 1; });
@@ -969,7 +912,7 @@ var MensaCore = (function () {
       var k = conteggi(day), ult = ultimoComunicato(day);
       var reg = S.rows("registro").filter(function (r) { return r.data === day; }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; });
       var inv = S.rows("invii").filter(function (i) { return i.data === day; }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; });
-      var senza = S.rows("utenti").filter(function (x) { return x.stato === "attivo" && !tutti.some(function (o) { return o.uid === x.id; }); })
+      var senza = S.rows("utenti").filter(function (x) { return x.stato === "attivo" && !tutti.some(function (o) { return o.uid === x.id && ["ok", "annullato", "attesa", "approvato"].indexOf(o.stato) >= 0; }); })
         .map(function (x) { return { id: x.id, username: x.username }; }).sort(function (a, b) { return a.username.localeCompare(b.username); });
       return {
         data: day, giorno: giornoL(day), piatti: piatti, ok: ok.map(function (o) { return Object.assign(o, { gruppi: sceltePerGruppo(piatti, o.scelte) }); }), annullati: ann,
@@ -1011,6 +954,13 @@ var MensaCore = (function () {
       if (p.personale) {
         var lunp = p.lunedi, tp = "mensa_" + u.username.replace(/\W+/g, "_") + "_" + lunp;
         return { html: docHtml(htmlPersonale(u, lunp, stampa(u.username)), tp), titolo: tp };
+      }
+      if (p.mese) {   // report per persona: una sola (uid) o tutte
+        serve(u, "admin");
+        if (!/^\d{4}-\d{2}$/.test(p.mese)) throw err("dati", "Mese non valido.");
+        var hp = htmlPersone(p.mese, p.uid || "", stampa(u.username)), chi = p.uid ? (S.rows("ordini").filter(function (o) { return o.uid === p.uid; })[0] || {}).username || "persona" : "tutte_le_persone";
+        var tm = "mensa_report_" + p.mese + "_" + chi.replace(/[^\p{L}\p{N}]+/gu, "_");
+        return { html: docHtml(hp, tm), titolo: tm };
       }
       serve(u, "addetto");
       var days = p.giorni || [p.data], st = stampa(u.username);
@@ -1058,14 +1008,19 @@ var MensaCore = (function () {
 
     /* ---------- report mensile ---------- */
     function calcReport(mese) {
-      var ord = S.rows("ordini").filter(function (o) { return o.data.slice(0, 7) === mese; });
+      var oggi = now().date;
+      // un pasto annullato e poi riprenotato senza approvazione resta "annullato" nel report
+      var ord = S.rows("ordini").filter(function (o) { return o.data.slice(0, 7) === mese; }).map(function (o) {
+        return o.stato !== "ok" && o.stato !== "annullato" && o.annullatoIl ? Object.assign(o, { stato: "annullato" }) : o; });
+      // "preso" = ordinato, non annullato, non segnato "non consumato" e con il giorno già arrivato
+      function preso(o) { return o.stato === "ok" && !o.nonConsumato && o.data <= oggi; }
       var reg = S.rows("registro").filter(function (r) { return r.data.slice(0, 7) === mese; });
       var per = {};
       var tipi = {}; S.rows("utenti").forEach(function (x) { tipi[x.id] = x.tipo === "interinale" ? "Interinale" : "Dipendente"; });
-      function riga(uid, nome) { return per[uid] || (per[uid] = { uid: uid, username: nome, tipo: tipi[uid] || (String(uid).indexOf("OSP") === 0 ? "Ospite" : "Dipendente"), pasti: 0, nonConsumati: 0, annullati: 0, variazioni: 0, perConto: 0, ospite: false }); }
+      function riga(uid, nome) { return per[uid] || (per[uid] = { uid: uid, username: nome, tipo: tipi[uid] || (String(uid).indexOf("OSP") === 0 ? "Ospite" : "Dipendente"), pasti: 0, presi: 0, prenotati: 0, nonConsumati: 0, annullati: 0, variazioni: 0, perConto: 0, ospite: false }); }
       ord.forEach(function (o) {
         if (["ok", "annullato"].indexOf(o.stato) < 0) return;   // bozze e pasti di sblocco non approvati non contano
-        var r = riga(o.uid, o.username); if (o.stato === "ok") { r.pasti++; if (o.nonConsumato) r.nonConsumati++; } if (o.ospite) r.ospite = true; if (o.inseritoDa) r.perConto++; });
+        var r = riga(o.uid, o.username); if (o.stato === "ok") { r.pasti++; if (o.nonConsumato) r.nonConsumati++; else if (preso(o)) r.presi++; else r.prenotati++; } if (o.ospite) r.ospite = true; if (o.inseritoDa) r.perConto++; });
       reg.forEach(function (x) {   // contano solo le modifiche fatte DOPO l'invio dell'ordine al fornitore
         if (!x.dopoChiusura) return;
         var r = riga(x.uid, x.username);
@@ -1074,21 +1029,32 @@ var MensaCore = (function () {
       var ORD_T = { Dipendente: 0, Interinale: 1, Ospite: 2 };
       var righe = Object.keys(per).map(function (k) { return per[k]; }).sort(function (a, b) { return (ORD_T[a.tipo] - ORD_T[b.tipo]) || a.username.localeCompare(b.username); });
       var giorni = {}, giorniNC = {}; ord.forEach(function (o) { if (o.stato === "ok") { giorni[o.data] = (giorni[o.data] || 0) + 1; if (o.nonConsumato) giorniNC[o.data] = (giorniNC[o.data] || 0) + 1; } });
-      var tot = righe.reduce(function (s, r) { s.pasti += r.pasti; s.nonConsumati += r.nonConsumati; s.variazioni += r.variazioni; s.annullati += r.annullati;
-        s.perTipo[r.tipo] = s.perTipo[r.tipo] || { pasti: 0, nonConsumati: 0, annullati: 0, persone: 0 }; var t = s.perTipo[r.tipo]; t.pasti += r.pasti; t.nonConsumati += r.nonConsumati; t.annullati += r.annullati; t.persone++; return s; },
-        { pasti: 0, nonConsumati: 0, variazioni: 0, annullati: 0, perTipo: {} });
+      var tot = righe.reduce(function (s, r) { s.pasti += r.pasti; s.presi += r.presi; s.nonConsumati += r.nonConsumati; s.variazioni += r.variazioni; s.annullati += r.annullati;
+        s.perTipo[r.tipo] = s.perTipo[r.tipo] || { pasti: 0, presi: 0, nonConsumati: 0, annullati: 0, persone: 0 }; var t = s.perTipo[r.tipo]; t.pasti += r.pasti; t.presi += r.presi; t.nonConsumati += r.nonConsumati; t.annullati += r.annullati; t.persone++; return s; },
+        { pasti: 0, presi: 0, nonConsumati: 0, variazioni: 0, annullati: 0, perTipo: {} });
+      var rich = S.rows("richieste").filter(function (r) { return r.data.slice(0, 7) === mese; });
+      // annotazioni di un pasto: tutto quello che serve per il controllo con le presenze
+      function note(o, an) {
+        var n = [];
+        if (o.stato !== "ok" && an) n.push("Annullato il " + tsIt(an.ts) + (o.annullatoDa && o.annullatoDa !== o.username ? " da " + o.annullatoDa : "") + (an.dopoChiusura ? ", dopo l'invio dell'ordine" : ", prima dell'invio dell'ordine"));
+        else if (o.stato === "ok" && an && an.dopoChiusura) n.push("Annullato il " + tsIt(an.ts) + " e poi riprenotato");
+        if (o.stato === "ok" && o.nonConsumato) n.push("Non consumato" + (o.motivoNC ? ": " + o.motivoNC : "") + (o.ncDa ? " (segnato da " + o.ncDa + ")" : ""));
+        if (o.sblocco) n.push("Prenotato dopo la chiusura");
+        if (o.inseritoDa) n.push("Inserito da " + o.inseritoDa);
+        rich.forEach(function (r) { if (r.uid === o.uid && r.data === o.data && (r.stato === "rifiutata" || r.stato === "scaduta")) n.push("Richiesta di annullamento " + (r.stato === "scaduta" ? "scaduta senza risposta" : "rifiutata da " + r.gestitoDa) + (r.motivo ? ": " + r.motivo : "")); });
+        return n.join(" · ");
+      }
       var piattiCache = {};
       var dettaglio = ord.filter(function (o) { return ["ok", "annullato"].indexOf(o.stato) >= 0; }).sort(function (a, b) { return a.data.localeCompare(b.data) || a.username.localeCompare(b.username); }).map(function (o) {
         var p = piattiCache[o.data] || (piattiCache[o.data] = piattiDel(o.data));
         var an = reg.filter(function (x) { return x.uid === o.uid && x.data === o.data && x.azione === "annulla"; }).sort(function (a, b) { return a.ts < b.ts ? 1 : -1; })[0];
-        return { data: o.data, giorno: giornoL(o.data), username: o.username, tipo: (per[o.uid] || {}).tipo || "", stato: o.stato === "ok" ? (o.nonConsumato ? "Non consumato" : "Consumato") : "Annullato",
+        return { uid: o.uid, preso: preso(o), note: note(o, an), data: o.data, giorno: giornoL(o.data), username: o.username, tipo: (per[o.uid] || {}).tipo || "", stato: o.stato === "ok" ? (o.nonConsumato ? "Non consumato" : preso(o) ? "Consumato" : "Prenotato") : "Annullato",
           motivoNC: o.stato === "ok" && o.nonConsumato ? (o.motivoNC || "") + (o.ncDa ? " (segnato da " + o.ncDa + ")" : "") : "", sblocco: !!o.sblocco,
           codici: splitCodes(o.scelte).map(function (t) { return breve(t); }).join(", "), piatti: splitCodes(o.scelte).map(function (t) { return nomeTok(p, t); }).join(", "),
           gruppi: sceltePerGruppo(p, splitCodes(o.scelte)), acqua: o.acqua === "G" ? "Gassata" : "Naturale",
           nota: o.nota || "", annullatoIl: o.stato !== "ok" && an ? an.ts : "", dopoChiusura: o.stato !== "ok" && an ? !!an.dopoChiusura : false,
           inseritoDa: o.inseritoDa || "", ospite: !!o.ospite, annullatoDa: o.stato !== "ok" ? o.annullatoDa || "" : "" };
       });
-      var rich = S.rows("richieste").filter(function (r) { return r.data.slice(0, 7) === mese; });
       var giorniM = uniq(ord.map(function (o) { return o.data; }).concat(rich.map(function (r) { return r.data; }))).sort();
       var eventi = [];
       giorniM.forEach(function (d) { storico(d).forEach(function (e) { eventi.push({ data: d, giorno: giornoL(d), ts: e.ts, cosa: e.cosa, chi: e.chi, det: e.det }); }); });
@@ -1101,12 +1067,34 @@ var MensaCore = (function () {
     }
     function csvReport(R) {
       var q = function (v) { v = String(v == null ? "" : v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-      var L = [["REPORT MENSA " + R.mese], [], ["Tipo", "Utente", "Pasti ordinati", "Ordinati ma non consumati", "Annullamenti dopo l'invio", "Variazioni dopo l'invio", "Inseriti da gestori", "Ospite"]];
-      R.righe.forEach(function (r) { L.push([r.tipo, r.username, r.pasti, r.nonConsumati, r.annullati, r.variazioni, r.perConto, r.ospite ? "SI" : ""]); });
-      L.push(["", "TOTALE", R.totali.pasti, R.totali.nonConsumati, R.totali.annullati, R.totali.variazioni]);
+      var L = [["REPORT MENSA " + R.mese], [], ["Tipo", "Utente", "Pasti presi", "Pasti ordinati", "Ordinati ma non consumati", "Annullamenti dopo l'invio", "Variazioni dopo l'invio", "Inseriti da gestori", "Ospite"]];
+      R.righe.forEach(function (r) { L.push([r.tipo, r.username, r.presi, r.pasti, r.nonConsumati, r.annullati, r.variazioni, r.perConto, r.ospite ? "SI" : ""]); });
+      L.push(["", "TOTALE", R.totali.presi, R.totali.pasti, R.totali.nonConsumati, R.totali.annullati, R.totali.variazioni]);
       if (R.eventi && R.eventi.length) { L.push([], ["VARIAZIONI E APPROVAZIONI"], ["Giorno", "Data/ora", "Evento", "Da", "Dettaglio"]);
         R.eventi.forEach(function (e) { L.push([it(e.data), tsIt(e.ts), e.cosa, e.chi, e.det]); }); }
       return "﻿" + L.map(function (r) { return r.map(q).join(";"); }).join("\r\n");
+    }
+
+    /* ---------- report per persona (PDF): pasti presi in alto, sotto tutti i giorni con annullamenti e note; una persona per foglio ---------- */
+    var MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+    function htmlPersone(mese, uid, stamp) {
+      var R = calcReport(mese), titoloMese = cap(MESI[+mese.slice(5) - 1]) + " " + mese.slice(0, 4);
+      var righe = R.righe.filter(function (r) { return !uid || r.uid === uid; });
+      if (!righe.length) throw err("dati", "Nessun pasto in questo mese.");
+      var COL = { "Consumato": "#1B2430", "Prenotato": MUTE_, "Non consumato": "#C62828", "Annullato": "#C62828" };
+      return righe.map(function (r, i) {
+        var dett = R.dettaglio.filter(function (d) { return d.uid === r.uid; }), prima = dett.filter(function (d) { return d.stato === "Annullato" && !d.dopoChiusura; }).length;
+        var h = '<div class="foglio" style="' + FONT + '">' + testata("Report per persona · " + r.tipo, r.username, titoloMese) +
+          riquadri([["Pasti presi", r.presi], ["Ordinati, non consumati", r.nonConsumati, r.nonConsumati ? "#C62828" : null], ["Annullati dopo l'invio", r.annullati, r.annullati ? "#E0B400" : null], ["Annullati prima", prima]].concat(r.prenotati ? [["Ancora da fare", r.prenotati]] : []));
+        h += '<table style="width:100%;border-collapse:collapse"><tr><th style="' + TH + 'width:17%">DATA</th><th style="' + TH + 'width:14%">STATO</th><th style="' + TH + '">PIATTI</th><th style="' + TH + 'width:31%">NOTE</th></tr>';
+        dett.forEach(function (d, k) {
+          var bg = k % 2 ? "background:" + BAND_ + ";" : "", T = TD + "padding:4px 8px;font-size:11px;" + bg;
+          h += '<tr style="page-break-inside:avoid"><td style="' + T + 'white-space:nowrap">' + cap(giornoB(d.data)) + " " + it(d.data) + '</td><td style="' + T + "font-weight:600;color:" + COL[d.stato] + '">' + d.stato + '</td><td style="' + T + '">' + esc(d.piatti) + '</td><td style="' + T + '">' + esc(d.note) + "</td></tr>";
+        });
+        h += '<tr><td colspan="4" style="padding:7px 8px;font-size:13px;font-weight:700;border-top:2px solid ' + B_ + '">Totale pasti presi: ' + r.presi + "</td></tr></table>" +
+          '<p style="font-size:10px;color:' + MUTE_ + ';margin:8px 0 0">Pasto preso = prenotato, non annullato e non segnato come non consumato.</p>';
+        return h + piede((righe.length > 1 ? "Foglio " + (i + 1) + " di " + righe.length + " · " : "") + (stamp || "")) + "</div>";
+      }).join("");
     }
 
     /* ---------- utenti (admin) ---------- */
@@ -1206,13 +1194,13 @@ var MensaCore = (function () {
         segnaFatto("chiusura_" + lun);
         fatti.push(chiudiSettimana(lun, conEmail));
       });
-      // 1b) sblocchi: email in coda, pasti approvati che entrano nel totale la mattina del giorno, scadenze
+      // 1b) prenotazioni dopo la chiusura: email in coda, pasti approvati che entrano nel totale la mattina del giorno, scadenze
       S.rows("sblocchi").forEach(function (x) {
-        if ((x.stato === "richiesto" || x.stato === "inviato") && !x.notificata && feriale) { avvisaSblocco(x); fatti.push("sblocco " + x.id); }
+        if (x.stato === "inviato" && !x.notificata && feriale) { avvisaSblocco(x); fatti.push("sblocco " + x.id); }
         if ((x.stato === "richiesto" || x.stato === "sbloccato") && passato(n, fineSblocco(x.lunedi, c))) S.update("sblocchi", "id", x.id, { stato: "scaduto", gestitoIl: n.ts });
       });
       S.rows("ordini").forEach(function (o) {
-        if (o.stato === "approvato" && o.data <= n.date && (o.data < n.date || n.time >= c.orarioSblocchi)) { attivaSblocco(o, "automatico (ordine sbloccato)"); fatti.push("sblocco attivo " + o.id); }
+        if (o.stato === "approvato" && o.data <= n.date && (o.data < n.date || n.time >= c.orarioSblocchi)) { attivaSblocco(o, "automatico (approvato)"); fatti.push("sblocco attivo " + o.id); }
         else if ((o.stato === "attesa" || o.stato === "bozza") && passato(n, scadenzaApprov(o.data, c))) { S.update("ordini", "id", o.id, { stato: "decaduto", modificato: n.ts }); fatti.push("decaduto " + o.id); }
       });
       S.rows("sblocchi").forEach(function (x) {   // inviato ma senza più pasti in attesa (tutti decaduti): si chiude
@@ -1245,9 +1233,9 @@ var MensaCore = (function () {
       if (c.emailAmministrazione && feriale && +n.date.slice(8) <= 7 && !giaFatto("report_" + mesePrec)) {
         segnaFatto("report_" + mesePrec);
         var R = calcReport(mesePrec);
-        manda(c.emailAmministrazione, "Mensa – report " + mesePrec, "Report mensile della mensa: " + R.totali.pasti + " pasti, " + R.totali.annullati + " annullamenti dopo l'invio dell'ordine.\n" +
-          "Il file Excel completo si scarica dalla app: Gestione → Report.\n\n" +
-          R.righe.slice(0, 15).map(function (r) { return r.username + ": " + r.pasti + " pasti, " + r.annullati + " annullamenti"; }).join("\n"),
+        manda(c.emailAmministrazione, "Mensa – report " + mesePrec, "Report mensile della mensa: " + R.totali.presi + " pasti presi, " + R.totali.nonConsumati + " ordinati ma non consumati, " + R.totali.annullati + " annullamenti dopo l'invio dell'ordine.\n" +
+          "Il file Excel completo e i fogli per persona si scaricano dalla app: Gestione → Report.\n\n" +
+          R.righe.map(function (r) { return r.username + ": " + r.presi + " pasti presi, " + r.annullati + " annullamenti"; }).join("\n"),
           { name: "mensa_report_" + mesePrec + ".csv", csv: csvReport(R) }, "report");
         fatti.push("report");
       }
@@ -1299,7 +1287,7 @@ var MensaCore = (function () {
       io: io, esci: esci, profilo: profilo, settimana: settimana, salvaOrdine: salvaOrdine, annullaOrdine: annullaOrdine, ultimoOrdine: ultimoOrdine,
       riepilogo: riepilogo, riepilogoSettimana: riepilogoSettimana, registraInvio: registraInvio, documento: documento, inviaRiepilogo: inviaRiepilogo,
       richieste: richieste, gestisciRichiesta: gestisciRichiesta, ritiraRichiesta: ritiraRichiesta, pdf: pdf,
-      richiediSblocco: richiediSblocco, sblocca: sblocca, rifiutaSblocco: rifiutaSblocco, inviaSblocco: inviaSblocco, approvaSblocco: approvaSblocco, segnaNonConsumato: segnaNonConsumato,
+      inviaSblocco: inviaSblocco, approvaSblocco: approvaSblocco, segnaNonConsumato: segnaNonConsumato,
       statoGestore: function (u) { serve(u, "addetto"); var o = now().date; return { richiesteAttesa: inAttesaGestori(),
         daInviare: [o].concat(giorniSettimana(lunedi(o)).filter(function (d) { return d > o; })).filter(function (d) { return piattiDel(d).length && statoInvio(d).daInviare; }) }; },
       archivio: archivio, salvaMenu: salvaMenu, eliminaGiorno: eliminaGiorno, utenti: utenti, gestisciUtente: gestisciUtente, impostazioni: impostazioni,
